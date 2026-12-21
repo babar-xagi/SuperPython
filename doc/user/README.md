@@ -1,17 +1,18 @@
 # 📖 SPython user guide
 
-This guide covers the **0.1 Python compiler preview**. Run all commands from the repository root. Examples use a Linux shell, including WSL Ubuntu.
+The Rust compiler and Python reference both implement the **0.1 scalar preview**. Run all commands from the repository root. Examples use a Linux shell, including WSL Ubuntu.
 
 ## 1. Check your tools
 
 | What you want to do | What you need |
 |---|---|
-| Check source, inspect IR, assembly or C | Python 3.10 or later and its standard library |
+| Build the Rust compiler | Current stable Rust and Cargo, plus a native linker |
+| Run the alternative Python compiler | Python 3.10 or later and its standard library |
 | Build and run a native program | Linux x86-64, GNU assembler and linker |
 | Optimize a native program | GCC plus GNU binutils |
 | Build an AArch64 Linux executable | Zig with `zig cc` on PATH. Tested with Zig 0.17.1 |
 
-On Ubuntu, the following installs the host prerequisites.
+On Ubuntu, these commands install native tools and the optional Python reference prerequisites. Install a current stable Rust toolchain separately for Cargo.
 
 ```bash
 sudo apt update
@@ -31,14 +32,17 @@ def main() -> i32:
 ```
 
 ```bash
-python3 spc.py check first.spy
-python3 spc.py build first.spy --out-dir build/first
+cargo build --release --locked
+./target/release/spy check first.spy
+./target/release/spy build first.spy --out-dir build/first
 status=0
 ./build/first/x86_64/direct/program || status=$?
 echo "$status"
 ```
 
 Expect `42`. The executable returns a signed integer through the Linux exit syscall. The shell sees its low eight bits. For example, a return value of −1 appears as 255. There is no print function in the preview.
+
+You can substitute `python3 spc.py` for `./target/release/spy` to try the Python reference. See [Rust setup](../developer/rust-compiler.md).
 
 ## 3. Read the supported syntax
 
@@ -52,7 +56,7 @@ Expect `42`. The executable returns a signed integer through the Linux exit sysc
 ## 4. Fix an overflow diagnostic
 
 ```bash
-python3 spc.py check examples/overflow.spy --json
+./target/release/spy check examples/overflow.spy --json
 ```
 
 This command deliberately exits with status 1. The function accepts all signed 32-bit values. An input of 2,147,483,647 makes `x + 1` too large, even though the actual caller supplies 41.

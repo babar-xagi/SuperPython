@@ -2,7 +2,7 @@
 
 **Edition 1 · Design baseline 1.0 · Source extension `.spy` · Planned compiler `spy`**
 
-This is the pre-implementation contract for the first Rust compiler. It fixes the language rules, the order in which to implement them and the evidence required to claim support. This repository contains the **Python compiler preview 0.1**. This document does not change that compiler.
+This is the language contract for the Rust compiler. It fixes the language rules, the order in which to implement them and the evidence required to claim support. The [Rust compiler](developer/rust-compiler.md) and Python reference implement **P0 only**. Later profiles and commands remain design targets.
 
 > **SPython ka bunyadi usool** — Developer code aur function ki signature dekh kar samajh sake ke memory kahan se aayegi, uska owner kaun hoga, execution kahan branch karegi aur kya fail ho sakta hai. Compiler har safety claim ka saboot ya uski had dikhaye. Kisi cheez ko sirf is liye verified na kahein ke program compile ho gaya.
 >
@@ -169,7 +169,7 @@ There is a subtle distinction in the third row. **In this exact example the inpu
 
 For the original example, the loop bound justifies each indexed read. Checked addition gives defined failure behavior for arbitrary input. Inferring that this particular call always sums to zero requires reasoning about initialization and contents. The compiler must not claim it proved that stronger fact unless it actually did so.
 
-**Compatibility.** The P0 frontend uses a restricted Python AST. It accepts annotated immutable locals and up to six parameters, requires a final return or a returning if/else, and rejects recursive calls. The future parser is independent of Python. P0 acceptance of accidental Python spellings outside this specification does not establish Edition 1 syntax.
+**Compatibility.** The P0 reference uses a restricted Python AST. Rust parses the common subset independently. It accepts annotated immutable locals and up to six parameters, requires a final return or a returning if/else, and rejects recursive calls. The Rust parser is independent of Python. P0 acceptance of accidental Python spellings outside this specification does not establish Edition 1 syntax.
 
 ## 03 Source text
 
@@ -763,7 +763,7 @@ The actual instruction choice is free. If a call can originate from an unchecked
 | Cross CPU | Start with P0's existing C11 route through Zig CC as an oracle. Select by explicit target triple | Add native AArch64 lowering and independent ABI tests |
 | GPU | Separate device legality pass before PTX emission | Kernel fusion, shared-memory planning and target-specific scheduling |
 
-The preview's optimized path uses C11 through GCC or Zig CC. LLVM is the planned Rust compiler release path. Preserve identical source safety semantics across modes. The first direct x86 implementation should match P0's six scalar argument restriction until it implements and tests stack arguments. At public native boundaries use the platform ABI. On x86-64 Linux, maintain stack alignment for calls and preserve callee-saved registers. On AArch64, test link register handling and stack alignment separately.
+Both P0 compilers use C11 through GCC or Zig CC for optimized builds. LLVM is the planned Rust compiler release path. Preserve identical source safety semantics across modes. The first direct x86 implementation should match P0's six scalar argument restriction until it implements and tests stack arguments. At public native boundaries use the platform ABI. On x86-64 Linux, maintain stack alignment for calls and preserve callee-saved registers. On AArch64, test link register handling and stack alignment separately.
 
 ## 15 Incremental builds
 
@@ -836,7 +836,7 @@ For quick builds use at least 30 timed runs after documented warm-ups. Report me
 | `spy test` | Build and run explicitly selected project tests on a compatible execution target |
 | `spy fmt --check main.spy` | Report formatting differences without editing the source |
 
-The planned commands are reserved for the Rust implementation. To inspect today's preview use `python3 spc.py ir examples/answer.spy --json` or the commands in the [README](../README.md). A check command must not install dependencies, invoke project code or launch the application.
+The Rust P0 CLI supports check, build, ir, asm and c. Other commands and extended flags in this table remain planned. To inspect today's preview use `python3 spc.py ir examples/answer.spy --json` or the commands in the [README](../README.md). A check command must not install dependencies, invoke project code or launch the application.
 
 ### Explaining a successful check
 

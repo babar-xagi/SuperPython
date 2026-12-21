@@ -19,3 +19,16 @@ jobs:
         run: |
           python3 benchmarks/build.py --runs 1
           python3 benchmarks/build.py --backend opt --runs 1
+      - name: Check Rust formatting and lint
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Test the Rust compiler
+        run: |
+          cargo test --locked
+          cargo build --release --locked
+      - name: Compare P0 outputs and check cache behavior
+        run: |
+          python3 tests/parity.py target/release/spy
+          python3 benchmarks/build.py --spy target/release/spy --runs 1
+          python3 benchmarks/build.py --spy target/release/spy --backend opt --runs 1

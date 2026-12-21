@@ -1,6 +1,6 @@
 # 🛠️ Developer guide
 
-The current Python implementation defines the executable behavior of the 0.1 scalar preview. The [specification](../specification.md) also describes later milestones. Keep future features out of the runnable user examples until their tests pass.
+Start with the [Rust compiler walkthrough](rust-compiler.md) for the native `spy` CLI. This page documents the Python reference and the shared P0 instruction format. The [specification](../specification.md) also describes later milestones. Keep future features out of the runnable user examples until their tests pass.
 
 ## Run a development checkout
 

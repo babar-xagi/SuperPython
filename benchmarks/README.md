@@ -9,9 +9,12 @@ Run from the repository root on Linux x86-64 with GNU binutils and GCC installed
 ```bash
 python3 benchmarks/build.py --runs 30
 python3 benchmarks/build.py --backend opt --runs 30
+cargo build --release --locked
+python3 benchmarks/build.py --spy target/release/spy --runs 30
+python3 benchmarks/build.py --spy target/release/spy --backend opt --runs 30
 ```
 
-The [runner](build.py) discards one complete warm-up round. It measures end-to-end CLI wall time in fresh Python processes. File editing, reading the JSON report and executing the output take place outside the timer.
+The [runner](build.py) discards one complete warm-up round. It measures end-to-end CLI wall time in fresh compiler processes. File editing, reading the JSON report and executing the output take place outside the timer.
 
 | Case | Work performed | Required result |
 |---|---|---|
@@ -24,13 +27,13 @@ Each round uses a private directory so the two body versions cannot both be cach
 
 ## Sample measurements
 
-Linux x86-64 under WSL, Python 3.15.2, GNU binutils 2.46, GCC 15.2.0. Each cell shows median / nearest-rank p95 in milliseconds across 30 measured rounds per backend.
+Linux x86-64 under WSL, rustc 1.100.1, Python 3.15.2, GNU binutils 2.46, GCC 15.2.0. Each cell shows median / nearest-rank p95 in milliseconds across 30 measured rounds per driver and backend. The release build of the compiler happens before timing.
 
-| Case | Direct assembly | Optimized C11 |
-|---|---:|---:|
-| Check | 61.75 / 76.82 | 52.88 / 80.46 |
-| Fresh | 80.33 / 89.66 | 111.80 / 136.00 |
-| Repeat | 67.43 / 85.74 | 61.45 / 79.28 |
-| Edit | 70.92 / 88.24 | 78.82 / 107.16 |
+| Case | Rust direct | Python direct | Rust opt | Python opt |
+|---|---:|---:|---:|---:|
+| Check | 1.54 / 2.07 | 68.51 / 80.37 | 1.64 / 2.13 | 67.83 / 94.31 |
+| Fresh | 16.71 / 27.18 | 85.63 / 112.25 | 75.00 / 81.73 | 141.14 / 173.74 |
+| Repeat | 6.53 / 10.68 | 75.83 / 96.10 | 8.89 / 10.05 | 75.80 / 108.66 |
+| Edit | 9.03 / 12.61 | 79.22 / 113.28 | 29.93 / 32.54 | 94.06 / 129.14 |
 
-Both check measurements run the same frontend. Their difference reflects separate runs and system noise. These figures measure compiler invocation time only. For comparisons, report hardware, revision, tool versions, flags, sample count and cache state. Keep timings out of correctness assertions.
+Each driver's check uses the same frontend regardless of backend. Differences across its two check runs reflect system noise. This tiny workload includes process startup, which accounts for part of the difference between drivers. It measures neither generated program throughput nor large-project performance. Report hardware, revision, flags and cache state when publishing new results.

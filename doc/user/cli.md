@@ -1,6 +1,6 @@
 # 🧰 Command reference
 
-Invoke `python3 spc.py COMMAND FILE.spy` from the project root. Use `--help` for the current options. The planned `spy` command in the specification is separate from this preview.
+Run `cargo build --release --locked`, then invoke `./target/release/spy COMMAND FILE.spy` from the root. The Python reference accepts `python3 spc.py COMMAND FILE.spy`. Both support the P0 commands below. Future commands such as `verify` and `explain` remain design targets.
 
 | Command | Result |
 |---|---|
@@ -11,10 +11,10 @@ Invoke `python3 spc.py COMMAND FILE.spy` from the project root. Use `--help` for
 | `build` | Compile and link a static Linux executable |
 
 ```bash
-python3 spc.py check examples/answer.spy --json
-python3 spc.py ir examples/answer.spy
-python3 spc.py asm examples/answer.spy
-python3 spc.py c examples/answer.spy
+./target/release/spy check examples/answer.spy --json
+./target/release/spy ir examples/answer.spy
+./target/release/spy asm examples/answer.spy
+./target/release/spy c examples/answer.spy
 ```
 
 Inspection output includes function headings and omits the Linux entry shim. Use `build` for a runnable file.
@@ -22,9 +22,9 @@ Inspection output includes function headings and omits the Linux entry shim. Use
 ## Build options
 
 ```bash
-python3 spc.py build examples/answer.spy
-python3 spc.py build examples/answer.spy --backend opt --json
-python3 spc.py build examples/answer.spy --backend opt --target aarch64
+./target/release/spy build examples/answer.spy
+./target/release/spy build examples/answer.spy --backend opt --json
+./target/release/spy build examples/answer.spy --backend opt --target aarch64
 ```
 
 | Target | Backend | Toolchain | Default output |

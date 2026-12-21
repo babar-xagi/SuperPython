@@ -1,5 +1,12 @@
 # 📝 Changelog
 
+## Rust P0 milestone
+
+- Added the `spy` CLI with independent Rust tokenization, parsing, range checking and code emission.
+- Added native x86-64 builds, optimized C11, Linux AArch64 cross-builds and per-function object reuse to the Rust driver.
+- Added Rust CLI tests and comparisons with the Python reference for valid and invalid programs.
+- Extended the latency benchmark with `--spy` to measure a prebuilt compiler.
+
 ## 0.1 preview
 
 Initial repository preview of the SPython scalar compiler.

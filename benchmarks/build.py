@@ -14,10 +14,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def measure(source: Path, out: Path, mode: str, backend: str, expected: int) -> float:
+def measure(
+    driver: list[str], source: Path, out: Path, mode: str, backend: str, expected: int
+) -> float:
     command = [
-        sys.executable,
-        str(ROOT / "spc.py"),
+        *driver,
         "check" if mode == "check" else "build",
         str(source),
         "--out-dir",
@@ -48,7 +49,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=30)
     parser.add_argument("--backend", choices=["direct", "opt"], default="direct")
+    parser.add_argument(
+        "--spy", type=Path, help="benchmark a prebuilt Rust spy executable"
+    )
     args = parser.parse_args()
+    driver = (
+        [str(args.spy.resolve())]
+        if args.spy
+        else [sys.executable, str(ROOT / "spc.py")]
+    )
+    identity = (
+        subprocess.check_output(driver + ["--version"], text=True).strip()
+        if args.spy
+        else f"Python {platform.python_version()}"
+    )
     if args.runs < 1:
         parser.error("--runs must be positive")
     if platform.system() != "Linux" or platform.machine() != "x86_64":
@@ -67,12 +81,17 @@ def main():
                 if mode == "edit":
                     source.write_text(changed)
                 elapsed = measure(
-                    source, out, mode, args.backend, 21 if mode == "edit" else 42
+                    driver,
+                    source,
+                    out,
+                    mode,
+                    args.backend,
+                    21 if mode == "edit" else 42,
                 )
                 if index:  # Discard one complete warm-up round.
                     timings.append(elapsed)
     print(
-        f"Linux {platform.machine()} | Python {platform.python_version()} | {args.backend} | {args.runs} runs"
+        f"Linux {platform.machine()} | {identity} | {args.backend} | {args.runs} runs"
     )
     for key, values in samples.items():
         p95 = sorted(values)[math.ceil(len(values) * 0.95) - 1]
