@@ -1,0 +1,66 @@
+# 📖 SPython user guide
+
+This guide covers the **0.1 Python compiler preview**. Run all commands from the repository root. Examples use a Linux shell, including WSL Ubuntu.
+
+## 1. Check your tools
+
+| What you want to do | What you need |
+|---|---|
+| Check source, inspect IR, assembly or C | Python 3.10 or later and its standard library |
+| Build and run a native program | Linux x86-64, GNU assembler and linker |
+| Optimize a native program | GCC plus GNU binutils |
+| Build an AArch64 Linux executable | Zig with `zig cc` on PATH. Tested with Zig 0.17.1 |
+
+On Ubuntu, the following installs the host prerequisites.
+
+```bash
+sudo apt update
+sudo apt install python3 binutils gcc
+python3 --version
+uname -m
+```
+
+## 2. Write a program
+
+Save this as `first.spy`. Use four spaces for indentation and the lowercase file extension.
+
+```python
+def main() -> i32:
+    answer: i32 = 6 * 7
+    return answer
+```
+
+```bash
+python3 spc.py check first.spy
+python3 spc.py build first.spy --out-dir build/first
+status=0
+./build/first/x86_64/direct/program || status=$?
+echo "$status"
+```
+
+Expect `42`. The executable returns a signed integer through the Linux exit syscall. The shell sees its low eight bits. For example, a return value of −1 appears as 255. There is no print function in the preview.
+
+## 3. Read the supported syntax
+
+- Start with a parameterless `def main() -> i32:`. A program currently occupies one file. Other functions may take up to six typed parameters. Forward calls work. Recursive call cycles are rejected.
+- Use `i32` for signed integers from −2,147,483,648 through 2,147,483,647. Use `bool` for `True` and `False`. A condition must be a boolean.
+- Locals are immutable and require an annotation, for example `x: i32 = 4`. Statements before the final return or branch must be typed bindings.
+- Integer arithmetic supports `+`, `-` and `*`. Comparisons support `<`, `<=`, `>`, `>=`, `==` and `!=`. Both arms of a final `if/else` must return.
+- Initial `requires` and `ensures` clauses compare a parameter or `result` to an integer literal. Each clause narrows the permitted interval. Use ordering comparisons or equality. A hole such as `x != 0` cannot be a range contract.
+- Imports, arrays, mutation, loops, dynamic allocation, exceptions and arbitrary Python expressions are outside this preview.
+
+## 4. Fix an overflow diagnostic
+
+```bash
+python3 spc.py check examples/overflow.spy --json
+```
+
+This command deliberately exits with status 1. The function accepts all signed 32-bit values. An input of 2,147,483,647 makes `x + 1` too large, even though the actual caller supplies 41.
+
+You can require `x <= 2147483646`, which narrows the input domain. Alternatively [guard.spy](../../examples/guard.spy) handles the largest value in a separate branch. The two solutions make different promises to callers.
+
+The checker can also reject mathematically safe code. When it loses the relationship between two expressions, it may be unable to prove their difference fits. Make the bound clear in the source and add a minimal example when reporting such cases.
+
+## 5. Choose the next step
+
+[CLI reference](cli.md) · [Example catalog](../../examples/README.md) · [Design specification](../specification.md) · [Project home](../../README.md)

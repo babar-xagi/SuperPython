@@ -1,0 +1,16 @@
+def double(x: i32) -> i32:
+    requires(x >= 0)
+    requires(x <= 100)
+    ensures(result >= 0)
+    ensures(result <= 200)
+    return x * 2
+
+def delta(x: i32) -> i32:
+    if x < 0:
+        return x + 1
+    else:
+        return x - 1
+
+def main() -> i32:
+    value: i32 = double(21)
+    return delta(value + 1)

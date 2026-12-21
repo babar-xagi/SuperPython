@@ -1,0 +1,6 @@
+# This example must fail. x might be 2147483647.
+def increment(x: i32) -> i32:
+    return x + 1
+
+def main() -> i32:
+    return increment(41)
