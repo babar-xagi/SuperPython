@@ -3,7 +3,7 @@
 use super::*;
 
 impl Lower<'_> {
-    fn pack(&mut self, at: Pos, ty: Type, present: bool, value: Slot) -> Scalar {
+    pub(super) fn pack(&mut self, at: Pos, ty: Type, present: bool, value: Slot) -> Scalar {
         self.emit(at, Range::full(ty), |d| Inst::Pack(d, present, value))
     }
 
@@ -81,6 +81,7 @@ impl Lower<'_> {
             _ => sequence(env, named(source)?, false, source.at)?,
         };
         let i = self.integer(index, env)?;
+        self.access(seq, false, at);
         let ty = Type::Option(seq.elem.primitive().expect("scalar array element"));
         Ok(self.emit(at, Range::full(ty), |d| Inst::Get(d, seq.region, i)))
     }
@@ -106,6 +107,7 @@ impl Lower<'_> {
         self.push(at, Inst::Label(fail));
         let payload = self.payload(at, value.slot, error);
         let forwarded = self.pack(at, result, false, payload.slot);
+        self.cleanup(0)?;
         self.push(at, Inst::Ret(forwarded.slot));
         self.push(at, Inst::Label(success));
         Ok(self.payload(at, value.slot, ok))

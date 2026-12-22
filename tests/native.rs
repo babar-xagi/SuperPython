@@ -178,14 +178,29 @@ fn array_shapes_types_and_loans() {
         ("let a = [1]\na[0] = 2", "immutable"),
         ("let a = [1]\nlet x = edit(a)", "immutable"),
         ("var a = [1]\nlet s = view(a)\ns[0] = 3", "shared"),
-        ("var a = [1]\nlet s = a[:]\na[0] = 3", "borrowed"),
-        ("var a = [1]\nlet s = view(a)\nlet w = edit(a)", "borrowed"),
-        ("var a = [1]\nlet w = edit(a)\nreturn a[0]", "borrowed"),
-        ("var a = [1]\nlet w = edit(a)\nlet v = view(a)", "borrowed"),
-        ("var a = [1]\nlet w = edit(a)\nlet v = edit(a)", "borrowed"),
         (
-            "var a = [1]\nlet w = edit(a)\nlet v = view(w)",
-            "reborrowing",
+            "var a = [1]\nlet s = a[:]\na[0] = 3\nreturn s[0]",
+            "borrowed",
+        ),
+        (
+            "var a = [1]\nlet s = view(a)\nlet w = edit(a)\nreturn s[0]",
+            "borrowed",
+        ),
+        (
+            "var a = [1]\nlet w = edit(a)\nlet original = a[0]\nreturn w[0]",
+            "borrowed",
+        ),
+        (
+            "var a = [1]\nlet w = edit(a)\nlet v = view(a)\nreturn w[0]",
+            "borrowed",
+        ),
+        (
+            "var a = [1]\nlet w = edit(a)\nlet v = edit(a)\nreturn w[0]",
+            "borrowed",
+        ),
+        (
+            "var a = [1]\nlet w = edit(a)\nlet v = view(w)\nw[0] = 2\nreturn v[0]",
+            "borrowed",
         ),
         ("let a = [1]\nlet s: view[bool] = view(a)", "matching"),
         ("let a = [1]\nlet x = view(a)\nreturn x", "scalar"),
@@ -414,3 +429,6 @@ fn inspect_checked_ir_and_back_edges() {
 
 #[path = "native/tagged.rs"]
 mod tagged;
+
+#[path = "native/memory.rs"]
+mod memory;

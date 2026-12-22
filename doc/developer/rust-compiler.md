@@ -77,7 +77,7 @@ The [P0 operations](README.md#ir-instruction-reference) retain their original se
 | `load dst base offset len index` | Read a checked element |
 | `store base offset len index src` | Write a checked element |
 
-A whole-array loan reuses the original descriptor. The lowerer checks access against the backing identity, including loans from subranges. Lengths are immutable. The direct backend addresses cells at decreasing frame offsets, with four bytes per element. C11 uses an automatic `int` array. Both reserve one inaccessible placeholder for a zero-length array. These internal representations define no external ABI for arrays.
+A whole-array loan reuses the original descriptor. The lowerer checks access against the backing identity, including loans from subranges. Lengths are immutable. Both backends place element zero at the lowest address, with four bytes per element. C11 uses an automatic `int` array. Both reserve one inaccessible placeholder for a zero-length array. These internal representations define no external ABI for arrays.
 
 ### Flow checks
 
@@ -112,15 +112,19 @@ flowchart TD
 
 **Checking.** [handling.rs](../../src/check/handling.rs) tracks pending Result slots with a forward worklist. A join takes the union. A second definition cannot overwrite a pending value. Passing, copying or returning transfers responsibility. A match or try consumes the obligation at its tag test. A return with another obligation still pending is rejected. The pass follows both structural edges even for constant conditions. [flow.rs](../../src/check/flow.rs) separately tracks tag and payload intervals, including known constant arithmetic outcomes. It never assumes a successful lookup on an uncertain index.
 
-**Internal calling convention.** The low 32 bits hold the payload. Bit 32 holds the tag. All higher bits are zero. The standard error codes are 1 for Overflow, 2 for Arithmetic and 3 for Bounds. A widened error preserves this code. Absence uses a zero payload. The direct backend reserves two adjacent four-byte slots and passes the pair in one 64-bit register. C11 uses `unsigned long long` in definitions, prototypes and calls. These details are private to the compiler.
+**Internal calling convention.** The low 32 bits hold the payload. Bit 32 holds the tag. All higher bits are zero. The standard error codes are 1 for Overflow, 2 for Arithmetic, 3 for Bounds and 4 for AllocError. A widened error preserves this code. Absence uses a zero payload. The direct backend reserves two adjacent four-byte slots and passes the pair in one 64-bit register. C11 uses `unsigned long long` in definitions, prototypes and calls. These details are private to the compiler.
 
 **Machine safety.** Direct addition, subtraction and multiplication branch on the signed overflow flag. C11 computes in signed 64-bit arithmetic before narrowing. Both paths guard division and remainder against zero and the minimum integer paired with −1. For `get`, x86-64 uses an unsigned bounds comparison to reject negative indices too. C11 selects the read only in the valid branch. [Native fixtures](../../tests/native/tagged.rs) run the same boundary cases through both backends.
 
+## 🧠 Ownership and allocation
+
+The [memory implementation guide](ownership.md) describes borrowed signatures, move checking, inferred loan lifetimes, explicit allocator limits, cleanup edges and Linux runtime helpers. Start with [ownership.spy](../../examples/ownership.spy) and [borrow.spy](../../examples/borrow.spy).
+
 ## Compatibility and limits
 
-Use four spaces and ASCII identifiers. Functions have up to six scalar or tagged parameters. Integer literals support decimal, binary and hexadecimal. Excessive nesting and expression chains are rejected. The Python reference covers the original P0 fixtures. Rust adds block-scoped array loans and reserves the built-in names described in the [changelog](../../CHANGELOG.md).
+Use four spaces and ASCII identifiers. Functions accept six register words. Each descriptor uses two. Integer literals support decimal, binary and hexadecimal. Excessive nesting and expression chains are rejected. The Python reference covers the original P0 fixtures. Rust infers loan lifetimes and reserves the built-in names described in the [changelog](../../CHANGELOG.md).
 
-The Rust CLI does not yet implement borrowed signatures, general ownership, dynamic allocation, general enums, effect checking, LLVM, CUDA or `spy explain`. Interval checks establish specific safety properties. They do not prove termination or algorithm correctness.
+The Rust CLI does not yet implement general allocator implementations, multi-origin returns, general enums, effect checking, LLVM, CUDA or `spy explain`. Interval checks establish specific safety properties. They do not prove termination or algorithm correctness.
 
 ## Verify a change
 

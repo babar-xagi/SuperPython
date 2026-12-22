@@ -85,10 +85,18 @@ fn branch(state: &mut State, prev: &Inst, test: Slot, truth: bool) -> Option<()>
 
 // The slice constructor establishes offset + length <= capacity for
 // each concrete execution. Independent intervals can lose that correlation.
-fn indices(state: &State, r: Region, i: Slot, at: Pos) -> Checked<std::ops::RangeInclusive<usize>> {
+fn indices(
+    unit: &Unit,
+    state: &State,
+    r: Region,
+    i: Slot,
+    at: Pos,
+) -> Checked<std::ops::RangeInclusive<usize>> {
     let index = state[i];
     let length = state[r.len];
-    if index.low < 0 || index.high >= length.low {
+    // A range index is immutable inside its body. Its captured upper
+    // bound may be the exact same immutable slot as this sequence length.
+    if index.low < 0 || (index.high >= length.low && unit.loop_bounds.get(&i) != Some(&r.len)) {
         return Err(at.error(format!(
             "cannot prove index {index} in bounds for length {length}"
         )));
@@ -190,7 +198,37 @@ pub(super) fn verify(
     while let Some((pc, mut s)) = queue.pop_first() {
         let at = positions[pc];
         match &unit.code[pc] {
-            Arg(dst, i) => s[*dst] = sig.params[*i].1,
+            Arg(dst, i) => {
+                s[*dst] = sig.params[*i].1;
+                if s[*dst].kind.memory() {
+                    s[*dst + 2] = Range {
+                        kind: Type::I32,
+                        low: 0,
+                        high: i32::MAX.into(),
+                    };
+                }
+            }
+            Life(_) | Release(_) => {}
+            Allocator(d, limit) => {
+                s[*d] = Range {
+                    kind: Type::Allocator,
+                    ..s[*limit]
+                }
+            }
+            Describe(d, r) => {
+                s[*d] = Range::full(unit.memory[d]);
+                s[*d + 2] = s[r.len];
+            }
+            Allocate(d, _, count) => {
+                s[*d] = Range::full(Type::Buffer);
+                s[*d + 2] = Range {
+                    kind: Type::I32,
+                    low: s[*count].low.max(0),
+                    high: s[*count].high.max(0),
+                };
+                s[*d + 3] = Range::full(Type::Bool);
+            }
+            Forget(r) => s[r.base..r.base + r.capacity].fill(Range::full(r.elem)),
             Pack(d, present, v) => {
                 s[*d] = Range::point(unit.tagged[d], i64::from(*present));
                 s[*d + 1] = Range {
@@ -234,7 +272,9 @@ pub(super) fn verify(
                 s[*d + 1] = Range::full(Type::I32);
                 if s[*i].high < 0 || s[*i].low >= s[r.len].high {
                     s[*d] = Range::point(unit.tagged[d], 0);
-                } else if let Ok(cells) = indices(&s, *r, *i, at) {
+                } else if !r.indirect
+                    && let Ok(cells) = indices(unit, &s, *r, *i, at)
+                {
                     s[*d] = Range::point(unit.tagged[d], 1);
                     let values = s[cells].iter().copied().reduce(Range::join).unwrap();
                     s[*d + 1] = Range {
@@ -258,17 +298,23 @@ pub(super) fn verify(
             }
             Slice(dst, parent, lo, hi) => slice(&mut s, *dst, *parent, *lo, *hi, at)?,
             Load(d, r, i) => {
-                let cells = indices(&s, *r, *i, at)?;
-                s[*d] = s[cells]
-                    .iter()
-                    .copied()
-                    .reduce(Range::join)
-                    .expect("nonempty proven range");
+                let cells = indices(unit, &s, *r, *i, at)?;
+                s[*d] = if r.indirect {
+                    Range::full(r.elem)
+                } else {
+                    s[cells]
+                        .iter()
+                        .copied()
+                        .reduce(Range::join)
+                        .expect("nonempty proven range")
+                };
             }
             Store(r, i, v) => {
-                let cells = indices(&s, *r, *i, at)?;
+                let cells = indices(unit, &s, *r, *i, at)?;
                 let value = s[*v];
-                if cells.start() == cells.end() {
+                if r.indirect {
+                    // Dynamic storage carries no per-cell range facts.
+                } else if cells.start() == cells.end() {
                     s[*cells.start()] = value;
                 } else {
                     // Every candidate cell could retain its old value.
@@ -288,6 +334,13 @@ pub(super) fn verify(
                     }
                 }
                 s[*d] = callee.result;
+                if callee.result.kind.memory() {
+                    s[*d + 2] = Range {
+                        kind: Type::I32,
+                        low: 0,
+                        high: i32::MAX.into(),
+                    };
+                }
                 if callee.result.kind.tagged() {
                     s[*d + 1] = Range::full(Type::I32);
                 }

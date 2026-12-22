@@ -111,7 +111,17 @@ impl<'s> Parser<'s> {
     fn binding_name(&mut self) -> Checked<String> {
         if matches!(
             self.current().text,
-            "result" | "len" | "slice" | "view" | "edit" | "Array" | "Result" | "Option"
+            "result"
+                | "len"
+                | "slice"
+                | "view"
+                | "edit"
+                | "Array"
+                | "Buffer"
+                | "Allocator"
+                | "unit"
+                | "Result"
+                | "Option"
         ) || Atom::named(self.current().text).is_some()
         {
             return Err(self
@@ -136,6 +146,25 @@ impl<'s> Parser<'s> {
         Ok(a)
     }
     fn ty(&mut self) -> Checked<Type> {
+        if self.take("Allocator") {
+            return Ok(Type::Allocator);
+        }
+        if self.take("unit") {
+            return Ok(Type::Unit);
+        }
+        if self.take("Buffer") {
+            self.expect("[")?;
+            self.expect("i32")?;
+            self.expect("]")?;
+            return Ok(Type::Buffer);
+        }
+        let exclusive = self.take("edit");
+        if exclusive || self.take("view") {
+            self.expect("[")?;
+            let elem = self.atom(false)?;
+            self.expect("]")?;
+            return Ok(Type::View(elem, exclusive));
+        }
         let result = self.take("Result");
         if result || self.take("Option") {
             self.expect("[")?;
@@ -165,8 +194,20 @@ impl<'s> Parser<'s> {
         let name = self.binding_name()?;
         // Constructor and intrinsic names are contextual. Existing programs
         // may use e.g. ok as a bool parameter, but cannot redefine ok(...).
-        if matches!(name.as_str(), "ok" | "err" | "some" | "none" | "get")
-            || Math::named(&name).is_some()
+        if matches!(
+            name.as_str(),
+            "ok" | "err"
+                | "some"
+                | "none"
+                | "get"
+                | "buffer_zeroed"
+                | "system_allocator"
+                | "release"
+                | "ref"
+                | "mutref"
+                | "read"
+                | "write"
+        ) || Math::named(&name).is_some()
         {
             return Err(at.error("reserved builtin function name"));
         }
@@ -182,7 +223,14 @@ impl<'s> Parser<'s> {
                 return Err(p.error("duplicate parameter"));
             }
             self.expect(":")?;
-            params.push((arg, self.ty()?));
+            let ty = self.ty()?;
+            if ty == Type::Unit {
+                return Err(p.error("unit parameter unsupported"));
+            }
+            params.push((arg, ty));
+            if params.iter().map(|(_, t)| t.words()).sum::<usize>() > 6 {
+                return Err(p.error("parameters exceed six register words"));
+            }
             if !self.take(",") {
                 break;
             }
@@ -220,7 +268,7 @@ impl<'s> Parser<'s> {
 
     fn annotation(&mut self) -> Checked<Annotation> {
         let head = self.current().text;
-        if !matches!(head, "Array" | "view" | "edit") {
+        if !matches!(head, "Array" | "view" | "edit" | "ref" | "mutref") {
             return self.ty().map(Annotation::Scalar);
         }
         self.index += 1;
@@ -233,7 +281,11 @@ impl<'s> Parser<'s> {
             self.index += 1;
             Annotation::Array(elem, n as usize)
         } else {
-            Annotation::View(elem, head == "edit")
+            if matches!(head, "ref" | "mutref") {
+                Annotation::Reference(elem, head == "mutref")
+            } else {
+                Annotation::View(elem, head == "edit")
+            }
         };
         self.expect("]")?;
         Ok(ty)
@@ -322,7 +374,23 @@ impl<'s> Parser<'s> {
     }
 
     fn simple(&mut self) -> Checked<Statement> {
+        let defer = self.take("defer");
+        if defer
+            || self
+                .tokens
+                .get(self.index + 1)
+                .is_some_and(|t| t.text == "(")
+                && !matches!(self.current().text, "return" | "let" | "var")
+        {
+            return Ok(Statement::Invoke(self.expr(1, 0)?, defer));
+        }
         if self.take("return") {
+            if self.current().text == NL {
+                return Ok(Statement::Return(Expr {
+                    at: self.current().at,
+                    kind: ExprKind::Call("unit".into(), vec![]),
+                }));
+            }
             return Ok(Statement::Return(self.expr(1, 0)?));
         }
         if self.take("break") {
@@ -409,7 +477,9 @@ impl<'s> Parser<'s> {
 
     fn primary(&mut self, depth: usize) -> Checked<Expr> {
         let at = self.current().at;
-        let kind = if self.take("try") {
+        let kind = if self.take("move") {
+            ExprKind::Move(self.binding_name()?)
+        } else if self.take("try") {
             ExprKind::Try(Box::new(self.expr(4, depth + 1)?))
         } else if self.take("(") {
             let e = self.expr(1, depth + 1)?;

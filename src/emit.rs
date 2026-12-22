@@ -1,5 +1,5 @@
 //! Render one checked unit at a time. Presentation and build paths share emitters.
-use crate::check::{Inst::*, Region, Slot, Unit};
+use crate::check::{Event, Inst::*, Region, Slot, Unit};
 use crate::syntax::{Math, Op, Type};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -10,6 +10,29 @@ pub fn ir(unit: &Unit) -> Value {
         unit.code
             .iter()
             .map(|inst| match inst {
+                Life(event) => match *event {
+                    Event::Open(id) => {
+                        let p = &unit.places[id];
+                        let kind = if p.owner {
+                            "owner"
+                        } else if p.parent.is_some() {
+                            "borrow"
+                        } else {
+                            "storage"
+                        };
+                        json!([kind, id, p.root, p.parent, p.exclusive, p.at.line])
+                    }
+                    Event::Read(id) => json!(["read", id]),
+                    Event::Write(id) => json!(["write", id]),
+                    Event::Move(id) => json!(["move", id]),
+                    Event::Lock(id) => json!(["defer_move", id]),
+                    Event::Finish(id) => json!(["consume_deferred", id]),
+                },
+                Describe(d, r) => json!(["describe", d, r.base, r.offset, r.len]),
+                Allocator(d, limit) => json!(["allocator", d, limit]),
+                Allocate(d, a, n) => json!(["buffer_zeroed", d, a, n, d + 3]),
+                Release(d) => json!(["release", d]),
+                Forget(r) => json!(["invalidate", r.base]),
                 Pack(d, tag, v) => json!(["pack", d, tag, v]),
                 Payload(d, v, _) => json!(["payload", d, v]),
                 CheckedMath(d, op, a, b) => {
@@ -44,20 +67,28 @@ pub fn ir(unit: &Unit) -> Value {
 
 // In both ABIs bit 32 is the success/presence flag. The low 32 bits
 // hold the payload, preserving every i32 value including INT_MIN.
+fn data(r: &Region) -> String {
+    if r.indirect {
+        format!("v{}.p", r.base)
+    } else {
+        format!("a{}", r.base)
+    }
+}
+
 fn c_type(tagged: bool) -> &'static str {
     if tagged { "unsigned long long" } else { "int" }
 }
 
-fn prototype(name: &str, tagged: bool, args: impl Iterator<Item = bool>) -> String {
+fn prototype(name: &str, result: &str, args: impl Iterator<Item = &'static str>) -> String {
     let mut args = args
         .enumerate()
-        .map(|(i, t)| format!("{} p{i}", c_type(t)))
+        .map(|(i, t)| format!("{t} p{i}"))
         .collect::<Vec<_>>()
         .join(", ");
     if args.is_empty() {
         args = "void".into();
     }
-    format!("{} sp_{name}({args})", c_type(tagged))
+    format!("{result} sp_{name}({args})")
 }
 
 fn math_c(out: &mut String, d: Slot, op: Math, a: Slot, b: Slot) -> std::fmt::Result {
@@ -88,10 +119,30 @@ fn math_c(out: &mut String, d: Slot, op: Math, a: Slot, b: Slot) -> std::fmt::Re
 pub fn c11(unit: &Unit) -> String {
     let mut out = String::from("_Static_assert(sizeof(int) == 4, \"requires a 32-bit int\");\n");
     let wide = |v: &Slot| unit.tagged.contains_key(v);
+    let ty = |t: Type| {
+        if t.memory() {
+            "spy_mem"
+        } else {
+            c_type(t.tagged())
+        }
+    };
+    let slot_ty = |s: &Slot| {
+        if unit.memory.contains_key(s) {
+            "spy_mem"
+        } else {
+            c_type(wide(s))
+        }
+    };
+    if !unit.memory.is_empty() {
+        out.push_str("typedef struct { int *p; int n; } spy_mem;\nextern int *spy_rt_allocate(int, int);\nextern void spy_rt_release(int *, int);\n");
+    }
     let mut declarations = BTreeSet::new();
     for inst in &unit.code {
         if let Call(d, callee, args, _) = inst {
-            declarations.insert((callee, prototype(callee, wide(d), args.iter().map(wide))));
+            declarations.insert((
+                callee,
+                prototype(callee, slot_ty(d), args.iter().map(slot_ty)),
+            ));
         }
     }
     for (_, decl) in declarations {
@@ -102,8 +153,8 @@ pub fn c11(unit: &Unit) -> String {
         "{} {{",
         prototype(
             &unit.name,
-            unit.result.tagged(),
-            unit.params.iter().copied().map(Type::tagged)
+            ty(unit.result),
+            unit.params.iter().copied().map(ty)
         )
     )
     .unwrap();
@@ -111,7 +162,32 @@ pub fn c11(unit: &Unit) -> String {
     // order cannot reorder nested SPython calls.
     for inst in &unit.code {
         match inst {
-            Arg(dst, i) => writeln!(out, "  {} v{dst} = p{i};", c_type(wide(dst))),
+            Life(_) | Forget(_) => Ok(()),
+            Allocator(d, limit) => writeln!(out, "  int v{d} = v{limit};"),
+            Allocate(d, alloc, n) => {
+                writeln!(out, "  spy_mem v{d} = {{ spy_rt_allocate(v{n}, v{alloc}), v{n} }};").unwrap();
+                writeln!(out, "  int v{} = v{d}.n;", d + 2).unwrap();
+                writeln!(
+                    out, "  int v{} = v{d}.p != 0 || (v{n} == 0 && v{alloc} >= 0);", d + 3
+                )
+            }
+            Release(d) => writeln!(out, "  spy_rt_release(v{d}.p, v{d}.n);"),
+            Describe(d, r) => {
+                // Avoid pointer arithmetic on the null empty-buffer sentinel.
+                let p = data(r);
+                writeln!(
+                    out, "  spy_mem v{d} = {{ v{0} ? {p} + v{0} : {p}, v{1} }};",
+                    r.offset, r.len
+                ).unwrap();
+                writeln!(out, "  int v{} = v{d}.n;", d + 2)
+            }
+            Arg(dst, i) => {
+                writeln!(out, "  {} v{dst} = p{i};", slot_ty(dst)).unwrap();
+                if unit.memory.contains_key(dst) {
+                    writeln!(out, "  int v{} = v{dst}.n;", dst + 2).unwrap();
+                }
+                Ok(())
+            }
             Pack(d, tag, v) => writeln!(
                 out, "  unsigned long long v{d} = ({}ULL << 32) | (unsigned)v{v};",
                 u8::from(*tag)
@@ -121,8 +197,8 @@ pub fn c11(unit: &Unit) -> String {
                 out, "  int v{d} = (int)(v{v} & 2147483647ULL) + ((v{v} & 2147483648ULL) ? (-2147483647 - 1) : 0);"
             ),
             Get(d, r, i) => writeln!(
-                out, "  unsigned long long v{d} = v{i} >= 0 && v{i} < v{} ? (1ULL << 32) | (unsigned)a{}[v{} + v{i}] : 0ULL;",
-                r.len, r.base, r.offset
+                out, "  unsigned long long v{d} = v{i} >= 0 && v{i} < v{} ? (1ULL << 32) | (unsigned){}[v{} + v{i}] : 0ULL;",
+                r.len, data(r), r.offset
             ),
             CheckedMath(d, op, a, b) => math_c(&mut out, *d, *op, *a, *b),
             Jz(v, id) if wide(v) => writeln!(out, "  if (!(v{v} >> 32)) goto b{id};"),
@@ -134,7 +210,11 @@ pub fn c11(unit: &Unit) -> String {
                     .map(|s| format!("v{s}"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                writeln!(out, "  {} v{dst} = sp_{name}({args});", c_type(wide(dst)))
+                writeln!(out, "  {} v{dst} = sp_{name}({args});", slot_ty(dst)).unwrap();
+                if unit.memory.contains_key(dst) {
+                    writeln!(out, "  int v{} = v{dst}.n;", dst + 2).unwrap();
+                }
+                Ok(())
             }
             Copy(d, v) => writeln!(out, "  {} v{d} = v{v};", c_type(wide(d))),
             Set(d, v) => writeln!(out, "  v{d} = v{v};"),
@@ -153,8 +233,8 @@ pub fn c11(unit: &Unit) -> String {
                 "  int v{} = v{} + v{a};\n  int v{} = v{b} - v{a};",
                 r.offset, p.offset, r.len
             ),
-            Load(d, r, i) => writeln!(out, "  int v{d} = a{}[v{} + v{i}];", r.base, r.offset),
-            Store(r, i, v) => writeln!(out, "  a{}[v{} + v{i}] = v{v};", r.base, r.offset),
+            Load(d, r, i) => writeln!(out, "  int v{d} = {}[v{} + v{i}];", data(r), r.offset),
+            Store(r, i, v) => writeln!(out, "  {}[v{} + v{i}] = v{v};", data(r), r.offset),
             Jz(slot, id) => writeln!(out, "  if (!v{slot}) goto b{id};"),
             Label(id) => writeln!(out, "b{id}: ;"),
             Ret(slot) => writeln!(out, "  return v{slot};"),
@@ -174,17 +254,20 @@ fn mem(slot: usize) -> String {
     format!("DWORD PTR [rbp - {}]", 4 * (slot + 1))
 }
 
-// Frame slots grow downwards. The proven nonnegative index is
-// zero-extended by the ecx write, then negated in 64 bits.
-fn indexed(out: &mut String, r: &Region, i: Slot) -> String {
-    writeln!(
-        out,
-        "mov ecx, {}\nadd ecx, {}\nneg rcx",
-        mem(r.offset),
-        mem(i)
-    )
-    .unwrap();
-    format!("DWORD PTR [rbp + rcx*4 - {}]", 4 * (r.base + 1))
+// Place element zero at the lowest address so stack and mapped buffers
+// share a positive four-byte stride across function calls.
+fn address(out: &mut String, r: &Region) {
+    if r.indirect {
+        writeln!(out, "mov rdx, {}", pair(r.base)).unwrap();
+    } else {
+        writeln!(out, "lea rdx, [rbp - {}]", 4 * (r.base + r.capacity.max(1))).unwrap();
+    }
+}
+
+fn indexed(out: &mut String, r: &Region, i: Slot) -> &'static str {
+    address(out, r);
+    writeln!(out, "mov ecx, {}\nadd ecx, {}", mem(r.offset), mem(i)).unwrap();
+    "DWORD PTR [rdx + rcx*4]"
 }
 
 fn math_asm(out: &mut String, d: Slot, op: Math, a: Slot, b: Slot) -> std::fmt::Result {
@@ -233,8 +316,63 @@ pub fn asm(unit: &Unit) -> String {
     );
     for inst in &unit.code {
         match inst {
-            Arg(dst, i) if wide(dst) => writeln!(out, "mov {}, {}", pair(*dst), WIDE_REGS[*i]),
-            Arg(dst, i) => writeln!(out, "mov {}, {}", mem(*dst), REGS[*i]),
+            Life(_) | Forget(_) => Ok(()),
+            Arg(dst, i) => {
+                let reg = unit.params[..*i].iter().map(|t| t.words()).sum::<usize>();
+                if unit.memory.contains_key(dst) {
+                    writeln!(
+                        out,
+                        "mov {}, {}\nmov {}, {}",
+                        pair(*dst),
+                        WIDE_REGS[reg],
+                        mem(*dst + 2),
+                        REGS[reg + 1]
+                    )
+                } else if wide(dst) {
+                    writeln!(out, "mov {}, {}", pair(*dst), WIDE_REGS[reg])
+                } else {
+                    writeln!(out, "mov {}, {}", mem(*dst), REGS[reg])
+                }
+            }
+            Allocator(d, l) => writeln!(out, "mov eax, {}\nmov {}, eax", mem(*l), mem(*d)),
+            Allocate(d, a, n) => {
+                writeln!(
+                    out,
+                    "mov edi, {}\nmov esi, {}\nmov {}, edi",
+                    mem(*n),
+                    mem(*a),
+                    mem(*d + 2)
+                )
+                .unwrap();
+                writeln!(out, "call spy_rt_allocate\nmov {}, rax", pair(*d)).unwrap();
+                // The status bit is pointer != null || (n == 0 && limit >= 0).
+                writeln!(out, "test rax, rax\nsetnz al\ncmp {}, 0\nsete cl", mem(*n)).unwrap();
+                writeln!(out, "cmp {}, 0\nsetge dl\nand cl, dl\nor al, cl", mem(*a)).unwrap();
+                writeln!(out, "movzx eax, al\nmov {}, eax", mem(*d + 3))
+            }
+            Release(d) => writeln!(
+                out,
+                "mov rdi, {}\nmov esi, {}\ncall spy_rt_release",
+                pair(*d),
+                mem(*d + 2)
+            ),
+            Describe(d, r) => {
+                address(&mut out, r);
+                writeln!(out, "mov ecx, {}\nlea rax, [rdx + rcx*4]", mem(r.offset)).unwrap();
+                writeln!(
+                    out,
+                    "mov {}, rax\nmov eax, {}\nmov {}, eax",
+                    pair(*d),
+                    mem(r.len),
+                    mem(*d + 2)
+                )
+            }
+            Ret(v) if unit.memory.contains_key(v) => writeln!(
+                out,
+                "mov rax, {}\nmov edx, {}\nleave\nret",
+                pair(*v),
+                mem(*v + 2)
+            ),
             Pack(d, tag, v) => writeln!(
                 out,
                 "mov {}, {}\nmov eax, {}\nmov {}, eax",
@@ -289,13 +427,38 @@ pub fn asm(unit: &Unit) -> String {
                 writeln!(out, "mov {}, eax", mem(*dst))
             }
             Call(dst, name, args, _) => {
-                for (i, slot) in args.iter().enumerate() {
+                let mut i = 0;
+                for slot in args {
+                    if unit.memory.contains_key(slot) {
+                        writeln!(
+                            out,
+                            "mov {}, {}\nmov {}, {}",
+                            WIDE_REGS[i],
+                            pair(*slot),
+                            REGS[i + 1],
+                            mem(*slot + 2)
+                        )
+                        .unwrap();
+                        i += 2;
+                        continue;
+                    }
                     let (reg, src) = if wide(slot) {
                         (WIDE_REGS[i], pair(*slot))
                     } else {
                         (REGS[i], mem(*slot))
                     };
                     writeln!(out, "mov {reg}, {src}").unwrap();
+                    i += 1;
+                }
+                if unit.memory.contains_key(dst) {
+                    writeln!(
+                        out,
+                        "call sp_{name}\nmov {}, rax\nmov {}, edx",
+                        pair(*dst),
+                        mem(*dst + 2)
+                    )
+                    .unwrap();
+                    continue;
                 }
                 let (dest, reg) = if wide(dst) {
                     (pair(*dst), "rax")
@@ -308,7 +471,13 @@ pub fn asm(unit: &Unit) -> String {
             Jump(id) => writeln!(out, "jmp .Lb{id}"),
             Array(base, items) => {
                 for (i, v) in items.iter().enumerate() {
-                    writeln!(out, "mov eax, {}\nmov {}, eax", mem(*v), mem(*base + i)).unwrap();
+                    writeln!(
+                        out,
+                        "mov eax, {}\nmov {}, eax",
+                        mem(*v),
+                        mem(*base + items.len() - 1 - i)
+                    )
+                    .unwrap();
                 }
                 Ok(())
             }

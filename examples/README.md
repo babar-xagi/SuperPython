@@ -7,6 +7,9 @@ Run commands from the repository root. Successful programs return their answer i
 | [answer.spy](answer.spy) | Input and output ranges across functions | Returns 42 |
 | [choose.spy](choose.spy) | Boolean arguments and a branch | Returns 7 |
 | [guard.spy](guard.spy) | Narrowing the input range before addition | Returns 42 |
+| [ownership.spy](ownership.spy) | Rust · explicit allocation and deferred release on both exits | Returns 42 |
+| [borrow.spy](borrow.spy) | Rust · inferred return origin and edit after last read | Returns 42 |
+| [moved.spy](moved.spy) | Rust · read through the old buffer binding after transfer | Compiler rejects line 8 |
 | [checked.spy](checked.spy) | Rust · arithmetic, `try` and two error categories | Returns 42 |
 | [lookup.spy](lookup.spy) | Rust · `get` and exhaustive `Option` matching | Returns 42 |
 | [unhandled.spy](unhandled.spy) | Rust · discarded `Result` | Compiler rejects line 3 |
@@ -24,4 +27,4 @@ echo "$status"  # 7
 
 Compare `python3 spc.py check examples/overflow.spy` with `python3 spc.py check examples/guard.spy`. The former is an intentionally failing fixture. Its line numbers and byte offsets are referenced by the [specification](../doc/specification.md).
 
-[Typed errors walkthrough](../doc/user/typed-errors.md) · [Arrays and loops walkthrough](../doc/user/arrays-and-loops.md) · [User guide](../doc/user/README.md)
+[Ownership walkthrough](../doc/user/ownership.md) · [Typed errors walkthrough](../doc/user/typed-errors.md) · [Arrays and loops walkthrough](../doc/user/arrays-and-loops.md) · [User guide](../doc/user/README.md)

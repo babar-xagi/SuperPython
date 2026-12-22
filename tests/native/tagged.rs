@@ -23,7 +23,7 @@ fn rejects_incomplete_or_ill_typed_matches() {
         ("let x = get(1, 0)\nreturn 0", "named array"),
         ("let a = [1]\nlet x = get(a, False)\nreturn 0", "i32 index"),
         (
-            "var a = [1]\nlet w = edit(a)\nlet x = get(view(a), 0)\nreturn 0",
+            "var a = [1]\nlet w = edit(a)\nlet x = get(view(a), 0)\nreturn w[0]",
             "borrowed",
         ),
         ("return try some(1)", "try requires Result"),

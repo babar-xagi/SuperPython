@@ -39,8 +39,9 @@ SPython is a statically typed general-purpose language for native applications, 
 | Profile | Required capabilities | State in this workspace |
 |---|---|---|
 | **P0 · Preview** | Single file, signed 32-bit arithmetic, booleans, typed locals, calls, terminal branches, literal range contracts | Implemented subset. See [frontend.py](../compiler/frontend.py) and [tests](../tests/test_compiler.py) |
-| **Rust preview beyond P0** | Mutable locals, branches, range and while loops, fixed arrays and lexical slices | [Native tests](../tests/native.rs). Uses `i32` indices and proof-required slicing pending `usize` and fallible borrowed slices |
-| **Rust typed errors** | Scalar `Result` and `Option`, `match`, `try`, checked arithmetic and `get` | [Backend and rejection tests](../tests/native/tagged.rs). Standard categories currently include `Overflow`, `Arithmetic` and `Bounds` |
+| **Rust preview beyond P0** | Mutable locals, branches, range and while loops, fixed arrays and local slices | [Native tests](../tests/native.rs). Uses `i32` indices and proof-required slicing pending `usize` and fallible borrowed slices |
+| **Rust typed errors** | Scalar `Result` and `Option`, `match`, `try`, checked arithmetic and `get` | [Backend and rejection tests](../tests/native/tagged.rs). Standard categories currently include `Overflow`, `Arithmetic`, `Bounds` and `AllocError` |
+| **Rust ownership preview** | Buffer transfers, explicit allocation, last-use loans, borrowed functions and `defer` | [Implemented subset](user/ownership.md) and [tests](../tests/native/memory.rs) |
 | **Core** | Full host grammar below, static typing, aggregates, loops, results, moves, loans, effects, explicit allocation and modules | Edition 1 target |
 | **System** | Core plus explicit C boundaries and trusted memory primitives | Optional target profile |
 | **Tasks** | Scoped concurrency with an externally supplied execution budget | Optional library and compiler profile |
@@ -372,7 +373,7 @@ An expression such as `(x + 1) - 1` must establish safety for the intermediate a
 
 ### Arrays, slices and strings
 
-> **Implementation note.** The following rules target Edition 1. The current Rust subset uses nonnegative `i32` indices, `i32` lengths and local `i32` or `bool` elements. Slices require proven bounds. Preview syntax also allows `a[lo:hi]`, `view(a, lo, hi)` and `edit(a, lo, hi)`. A loan lasts until its declaring block ends. See [preview semantics](user/arrays-and-loops.md).
+> **Implementation note.** The following rules target Edition 1. The current Rust subset uses nonnegative `i32` indices, `i32` lengths and local `i32` or `bool` elements. Slices require proven bounds. Preview syntax also allows `a[lo:hi]`, `view(a, lo, hi)` and `edit(a, lo, hi)`. Loans last through their last possible use, including deferred uses. See [preview semantics](user/arrays-and-loops.md).
 
 - `len(s)` returns a `usize`. Array lengths are known constants. Length means elements for arrays and views, bytes for strings. Indices must be `usize`. Negative, one-past-end and unchecked dynamic indices are invalid. An ordinary `a[i]` requires proof of `i < len(a)`.
 - When the condition is unknown use `get(view(a), i)` returning `Option[T]` for Copy elements. `slice(v, start, end)` returns `Result[view[T], Bounds]`. Valid ranges satisfy `start <= end <= len(v)`. An empty slice at the end is valid. Reversed bounds produce an error.
@@ -388,6 +389,8 @@ Inline arrays use the element size as the stride. A zero-length array retains el
 For example, a record with `u8`, `u32` and `u16` fields has offsets 0, 4 and 8 and total size 12. Padding must never be exposed as initialized bytes by safe code. Runtime handles, internal calling conventions and generic symbol names remain compiler-private. These rules do not authorize passing a language aggregate blindly to C.
 
 ## 08 Memory
+
+> **Rust preview.** [Working ownership rules](user/ownership.md) cover local scalar references, array and buffer loans, single-origin shared view returns, moves and release of `Buffer[i32]`, direct `try` bindings and `match` on `buffer_zeroed`, plus block cleanup. `system_allocator(limit)` sets an optional per-request element limit. The preview uses `i32` lengths. Mutable owner reinitialization, aggregate owners, region generations, explicit `borrows` and `effects` clauses remain design targets.
 
 ### Ownership classes
 
@@ -497,7 +500,7 @@ There are no implicit user callbacks for arithmetic, comparison, conversion, ite
 
 ### Errors are values
 
-> **Rust preview.** Success and presence payloads support `i32` and `bool`. Error payloads also support `Overflow`, `Arithmetic`, `Bounds` and the standard `Error` union over these categories. Constructors, calls, local bindings, assignment, explicit propagation and exhaustive two-arm matches are implemented. See [working examples](user/typed-errors.md). Cleanup, additional standard categories and general enums remain Edition 1 targets.
+> **Rust preview.** Success and presence payloads support `i32` and `bool`. Error payloads also support `Overflow`, `Arithmetic`, `Bounds`, `AllocError` and the standard `Error` union over these categories. Constructors, calls, local bindings, assignment, explicit propagation and exhaustive two-arm matches are implemented. See [working examples](user/typed-errors.md). Additional standard categories and general enums remain Edition 1 targets.
 
 `try expr` requires `expr` to have type `Result[T, E]` and the surrounding function to return a compatible Result. Success yields T. Failure returns the error immediately after the relevant cleanups. It cannot be used with Option or implicitly inserted by the compiler.
 

@@ -135,6 +135,22 @@ pub fn build(units: &[Unit], root: &Path, backend: &str, target: &str) -> io::Re
         Ok(())
     };
     add("_start", &assembler, "s", start)?;
+    // Keep allocation support out of programs that never need it.
+    if units.iter().any(|u| {
+        u.code.iter().any(|i| {
+            matches!(
+                i,
+                crate::check::Inst::Allocate(..) | crate::check::Inst::Release(_)
+            )
+        })
+    }) {
+        let source = if arm {
+            include_str!("runtime/aarch64.s")
+        } else {
+            include_str!("runtime/x86_64.s")
+        };
+        add("_memory", &assembler, "s", source)?;
+    }
     for unit in units {
         if let Some(cc) = &compiler {
             add(&unit.name, cc, "c", &emit::c11(unit))?;

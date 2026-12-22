@@ -1,0 +1,16 @@
+def unchanged(items: view[i32]) -> view[i32]:
+    return items
+
+def replace(items: edit[i32], value: i32) -> unit:
+    if len(items) > 0:
+        items[0] = value
+
+def main() -> i32:
+    var values = [1, 2]
+    let original = unchanged(view(values))
+    let count = len(original)
+    # The shared loan ends above, so exclusive access is legal here.
+    replace(edit(values), 42)
+    if count == 2:
+        return values[0]
+    return 0

@@ -46,13 +46,14 @@ You can substitute `python3 spc.py` for `./target/release/spy` to try the Python
 
 ## 3. Read the supported syntax
 
-- Start with a parameterless `def main() -> i32:`. A program currently occupies one file. Other functions may take up to six typed parameters. Forward calls work. Recursive call cycles are rejected.
+- Start with a parameterless `def main() -> i32:`. A program currently occupies one file. Other functions accept six register words. Each view, edit or buffer uses two. Forward calls work. Recursive call cycles are rejected.
 - Use `i32` for signed integers from −2,147,483,648 through 2,147,483,647. Use `bool` for `True` and `False`. A condition must be a boolean.
 - Use `x: i32 = 4` for a typed immutable local. Rust also supports `let x = 4`, `var x = 4`, fixed arrays, views, `if/elif/else`, `for` and `while`. See the [worked example](arrays-and-loops.md).
 - Integer arithmetic supports `+`, `-` and `*`. Comparisons support `<`, `<=`, `>`, `>=`, `==` and `!=`. Both arms of a final `if/else` must return.
 - Choose `checked_add`, `checked_sub`, `checked_mul`, `checked_div` or `checked_rem` for fallible arithmetic. Use `get` to read an uncertain index. [Learn how to handle both outcomes](typed-errors.md).
 - Initial `requires` and `ensures` clauses compare a parameter or `result` to an integer literal. Each clause narrows the permitted interval. Use ordering comparisons or equality. A hole such as `x != 0` cannot be a range contract.
-- Imports, dynamic allocation, exceptions and arbitrary Python expressions are outside this preview.
+- See [ownership and cleanup](ownership.md) for `move`, scalar references, borrowed functions, explicit allocators and `defer`.
+- Imports, exceptions and arbitrary Python expressions are outside this preview.
 
 ## 4. Fix an overflow diagnostic
 

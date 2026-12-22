@@ -1,0 +1,19 @@
+# The caller chooses the allocator. The owner is released on success
+# and on the error edge of checked_add.
+def work(a: Allocator, x: i32) -> Result[i32, Error]:
+    var data: Buffer[i32] = try buffer_zeroed(a, 2)
+    defer release(move data)
+    data[0] = x
+    data[1] = 2
+    let items = view(data)
+    return ok(try checked_add(items[0], items[1]))
+
+def main() -> i32:
+    let allocator = system_allocator(16)
+    match work(allocator, 40):
+        case ok(value):
+            return value
+        case err(problem):
+            if problem == AllocError:
+                return 1
+            return 2

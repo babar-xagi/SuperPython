@@ -2,7 +2,10 @@
 mod flow;
 mod handling;
 mod lower;
+mod ownership;
 use crate::syntax::*;
+pub(crate) use ownership::Event;
+use ownership::Place;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -29,7 +32,9 @@ impl Range {
         let (low, high) = match kind {
             Type::I32 => (i32::MIN as i64, i32::MAX as i64),
             Type::Bool | Type::Option(_) | Type::Result(..) => (0, 1),
-            Type::Fault(_) => (1, 3),
+            Type::Fault(_) => (1, 4),
+            Type::Unit | Type::View(..) | Type::Buffer => (0, 0),
+            Type::Allocator => (i32::MIN as i64, i32::MAX as i64),
         };
         Self { kind, low, high }
     }
@@ -151,6 +156,8 @@ pub type Slot = usize;
 /// the original backing array, even for a slice of another slice.
 #[derive(Clone, Copy, Debug)]
 pub struct Region {
+    pub indirect: bool,
+    pub elem: Type,
     pub base: Slot,
     pub capacity: usize,
     pub offset: Slot,
@@ -158,6 +165,12 @@ pub struct Region {
 }
 #[derive(Debug)]
 pub enum Inst {
+    Life(Event),
+    Describe(Slot, Region),
+    Allocator(Slot, Slot),
+    Allocate(Slot, Slot, Slot),
+    Release(Slot),
+    Forget(Region),
     Arg(Slot, usize),
     Pack(Slot, bool, Slot),
     Payload(Slot, Slot, Type),
@@ -179,6 +192,9 @@ pub enum Inst {
 }
 
 pub struct Unit {
+    pub memory: HashMap<Slot, Type>,
+    pub places: Vec<Place>,
+    pub loop_bounds: HashMap<Slot, Slot>,
     pub name: String,
     pub params: Vec<Type>,
     pub result: Type,
@@ -207,6 +223,7 @@ pub fn analyze(functions: &[Function]) -> Checked<Vec<Unit>> {
     let mut units = Vec::new();
     for f in functions {
         let (unit, positions) = lower::function(f, &signatures)?;
+        ownership::verify(&unit, &positions)?;
         handling::verify(&unit, &positions)?;
         flow::verify(&unit, &positions, &signatures)?;
         units.push(unit);

@@ -24,6 +24,10 @@ pub type Checked<T> = Result<T, Diagnostic>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
+    Unit,
+    Allocator,
+    Buffer,
+    View(Atom, bool),
     I32,
     Bool,
     Fault(Atom),
@@ -40,6 +44,7 @@ pub enum Atom {
     Overflow,
     Arithmetic,
     Bounds,
+    AllocError,
     Error,
 }
 impl Atom {
@@ -49,6 +54,7 @@ impl Atom {
             "bool" => Self::Bool,
             "Overflow" => Self::Overflow,
             "Arithmetic" => Self::Arithmetic,
+            "AllocError" => Self::AllocError,
             "Bounds" => Self::Bounds,
             "Error" => Self::Error,
             _ => return None,
@@ -59,6 +65,7 @@ impl Atom {
             Self::Overflow => Some(1),
             Self::Arithmetic => Some(2),
             Self::Bounds => Some(3),
+            Self::AllocError => Some(4),
             _ => None,
         }
     }
@@ -74,6 +81,12 @@ impl Atom {
     }
 }
 impl Type {
+    pub fn memory(self) -> bool {
+        matches!(self, Self::Buffer | Self::View(..))
+    }
+    pub fn words(self) -> usize {
+        if self.memory() { 2 } else { 1 }
+    }
     pub fn tagged(self) -> bool {
         matches!(self, Self::Option(_) | Self::Result(..))
     }
@@ -163,11 +176,14 @@ impl Op {
     }
 }
 
+#[derive(Clone)]
 pub struct Expr {
     pub at: Pos,
     pub kind: ExprKind,
 }
+#[derive(Clone)]
 pub enum ExprKind {
+    Move(String),
     Int(i32),
     Bool(bool),
     Name(String),
@@ -202,6 +218,7 @@ pub enum Annotation {
     Scalar(Type),
     Array(Type, usize),
     View(Type, bool),
+    Reference(Type, bool),
 }
 pub struct Block {
     pub statements: Vec<Stmt>,
@@ -218,6 +235,7 @@ pub struct Case {
     pub body: Block,
 }
 pub enum Statement {
+    Invoke(Expr, bool),
     Match(Expr, Vec<Case>),
     Bind {
         name: String,

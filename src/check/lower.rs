@@ -1,6 +1,8 @@
 //! Lower well-typed statements once. The flow pass checks all reachable
 //! executions of these instructions, including later trips around a loop.
 use super::*;
+mod memory;
+mod references;
 mod tagged;
 
 #[derive(Clone, Copy)]
@@ -20,6 +22,7 @@ enum Access {
 
 #[derive(Clone, Copy)]
 struct Sequence {
+    id: usize,
     region: Region,
     elem: Type,
     access: Access,
@@ -27,6 +30,11 @@ struct Sequence {
 
 #[derive(Clone, Copy)]
 enum Local {
+    Ref {
+        id: usize,
+        value: Scalar,
+        exclusive: bool,
+    },
     Scalar(Scalar),
     Sequence(Sequence),
 }
@@ -34,6 +42,7 @@ type Env = HashMap<String, Local>;
 
 #[derive(Clone, Copy)]
 struct Loop {
+    mark: usize,
     next: usize,
     done: usize,
 }
@@ -43,6 +52,9 @@ struct Lower<'a> {
     unit: Unit,
     positions: Vec<Pos>,
     labels: usize,
+    cleanups: Vec<(Expr, Env)>,
+    cleaning: bool,
+    roots: HashMap<Slot, usize>,
 }
 
 pub(super) fn function(
@@ -53,6 +65,9 @@ pub(super) fn function(
     let mut lower = Lower {
         signatures,
         unit: Unit {
+            memory: HashMap::new(),
+            places: Vec::new(),
+            loop_bounds: HashMap::new(),
             name: f.name.clone(),
             params: f.params.iter().map(|(_, t)| *t).collect(),
             result: f.result,
@@ -62,14 +77,26 @@ pub(super) fn function(
         },
         positions: Vec::new(),
         labels: 0,
+        cleanups: Vec::new(),
+        cleaning: false,
+        roots: HashMap::new(),
     };
     let mut env = Env::new();
     for (i, (name, range)) in sig.params.iter().enumerate() {
         let arg = lower.emit(f.at, *range, |dst| Inst::Arg(dst, i));
-        env.insert(name.clone(), Local::Scalar(arg));
+        let local = if range.kind.memory() {
+            Local::Sequence(lower.external(f.at, arg, true, None)?)
+        } else {
+            Local::Scalar(arg)
+        };
+        env.insert(name.clone(), local);
     }
     if lower.block(&f.body, env, None)? {
-        return Err(f.body.end.error("function must return on every path"));
+        if f.result != Type::Unit {
+            return Err(f.body.end.error("function must return on every path"));
+        }
+        let v = lower.constant(f.body.end, Type::Unit, 0);
+        lower.push(f.body.end, Inst::Ret(v.slot));
     }
     Ok((lower.unit, lower.positions))
 }
@@ -81,24 +108,12 @@ fn fresh(env: &Env, name: &str, at: Pos) -> Checked<()> {
     Ok(())
 }
 
-// Loans end at the end of the declaring block. Any exclusive loan locks
-// the entire owner, including when only a subrange is used.
 fn sequence(env: &Env, name: &str, write: bool, at: Pos) -> Checked<Sequence> {
     let Some(Local::Sequence(seq)) = env.get(name) else {
         return Err(at.error(format!("expected array or slice: {name}")));
     };
     if write && matches!(seq.access, Access::Owned(false) | Access::Shared) {
         return Err(at.error("cannot write to immutable array or shared view"));
-    }
-    if matches!(seq.access, Access::Owned(_)) {
-        for other in env.values() {
-            if let Local::Sequence(loan) = other
-                && loan.region.base == seq.region.base
-                && (loan.access == Access::Exclusive || (write && loan.access == Access::Shared))
-            {
-                return Err(at.error(format!("{name} is already borrowed")));
-            }
-        }
     }
     Ok(*seq)
 }
@@ -126,7 +141,11 @@ impl Lower<'_> {
         self.labels
     }
     fn emit(&mut self, at: Pos, declared: Range, inst: impl FnOnce(Slot) -> Inst) -> Scalar {
-        let slot = if declared.kind.tagged() {
+        let slot = if declared.kind.memory() {
+            let slot = self.reserve(3);
+            self.unit.memory.insert(slot, declared.kind);
+            slot
+        } else if declared.kind.tagged() {
             let slot = self.reserve(2);
             self.unit.tagged.insert(slot, declared.kind);
             slot
@@ -170,6 +189,7 @@ impl Lower<'_> {
             {
                 self.construct(at, name, args, env, expected)
             }
+            ExprKind::Call(name, args) if name == "read" => self.read(at, args, env),
             ExprKind::Call(name, args) if name == "get" => self.get(at, args, env),
             ExprKind::Int(x) => Ok(self.constant(at, Type::I32, *x)),
             ExprKind::Bool(x) => Ok(self.constant(at, Type::Bool, i32::from(*x))),
@@ -180,7 +200,13 @@ impl Lower<'_> {
                     return Ok(self.constant(at, category.ty(), code));
                 }
                 match env.get(name) {
-                    Some(Local::Scalar(v)) => Ok(*v),
+                    Some(Local::Scalar(v)) => {
+                        if let Some(&id) = self.roots.get(&v.slot) {
+                            self.push(at, Inst::Life(Event::Read(id)));
+                        }
+                        Ok(*v)
+                    }
+                    Some(Local::Ref { .. }) => Err(at.error("use read to copy a referenced value")),
                     Some(_) => Err(at.error("an array or slice cannot be used as a scalar")),
                     None => Err(at.error(format!("unknown local {name}"))),
                 }
@@ -204,6 +230,7 @@ impl Lower<'_> {
             ExprKind::Index(name, i) => {
                 let seq = sequence(env, name, false, at)?;
                 let index = self.integer(i, env)?;
+                self.access(seq, false, at);
                 Ok(self.emit(i.at, Range::full(seq.elem), |d| {
                     Inst::Load(d, seq.region, index)
                 }))
@@ -213,6 +240,7 @@ impl Lower<'_> {
                     return Err(at.error("len expects one argument"));
                 };
                 let seq = sequence(env, named(arg)?, false, at)?;
+                self.access(seq, false, at);
                 Ok(Scalar {
                     slot: seq.region.len,
                     declared: Range::full(Type::I32),
@@ -223,29 +251,22 @@ impl Lower<'_> {
                 if let Some(op) = Math::named(name) {
                     return self.checked_math(at, op, args, env);
                 }
-                let sig = self
+                if name == "unit" && args.is_empty() {
+                    return Ok(self.constant(at, Type::Unit, 0));
+                }
+                if name == "system_allocator" {
+                    return self.allocator(at, args, env);
+                }
+                if self
                     .signatures
                     .get(name)
-                    .filter(|_| !env.contains_key(name))
-                    .ok_or_else(|| at.error(format!("unknown function {name}")))?;
-                if sig.params.len() != args.len() {
-                    return Err(at.error("incorrect arguments"));
+                    .is_some_and(|s| s.result.kind.memory())
+                {
+                    return Err(at.error("bind a returned owner or view before using it"));
                 }
-                let mut slots = Vec::new();
-                for (arg, (param, expected)) in args.iter().zip(&sig.params) {
-                    let v = self.expected(arg, env, Some(expected.kind))?;
-                    if v.declared.kind != expected.kind {
-                        return Err(arg.at.error(format!(
-                            "{name}.{param} requires {expected}, got {}",
-                            v.declared
-                        )));
-                    }
-                    slots.push(v.slot);
-                }
-                Ok(self.emit(at, sig.result, |d| {
-                    Inst::Call(d, name.clone(), slots, args.iter().map(|e| e.at).collect())
-                }))
+                Ok(self.call(at, name, args, env)?.0)
             }
+            ExprKind::Move(_) => Err(at.error("move requires an owned Buffer destination")),
             _ => Err(at.error("array or slice requires a local binding")),
         }
     }
@@ -283,7 +304,10 @@ impl Lower<'_> {
         let offset = self.constant(at, Type::I32, 0).slot;
         let len = self.constant(at, Type::I32, n).slot;
         Ok(Sequence {
+            id: self.place(at, None, false, false, false),
             region: Region {
+                indirect: false,
+                elem,
                 base,
                 capacity,
                 offset,
@@ -303,9 +327,6 @@ impl Lower<'_> {
         at: Pos,
     ) -> Checked<Sequence> {
         let mut seq = sequence(env, source, exclusive, at)?;
-        if seq.access == Access::Exclusive {
-            return Err(at.error("reborrowing an exclusive slice is unsupported"));
-        }
         if let Some((start, end)) = bounds {
             let lo = self.integer(start, env)?;
             let hi = self.integer(end, env)?;
@@ -314,6 +335,8 @@ impl Lower<'_> {
             seq.region.len = self.reserve(1);
             self.push(at, Inst::Slice(seq.region, parent, lo, hi));
         }
+        self.access(seq, exclusive, at);
+        seq.id = self.place(at, Some(seq.id), exclusive, false, false);
         seq.access = if exclusive {
             Access::Exclusive
         } else {
@@ -330,45 +353,49 @@ impl Lower<'_> {
         e: &Expr,
         at: Pos,
     ) -> Checked<Local> {
-        let seq = match &e.kind {
-            ExprKind::Array(items) => {
-                return self.array(items, ty, mutable, env, at).map(Local::Sequence);
-            }
-            ExprKind::Slice(name, lo, hi) => self.borrow(name, false, Some((lo, hi)), env, e.at)?,
-            ExprKind::Call(name, args) if matches!(name.as_str(), "slice" | "view" | "edit") => {
-                let (source, bounds) = match args.as_slice() {
-                    [a] if name != "slice" => (named(a)?, None),
-                    [a, lo, hi] => (named(a)?, Some((lo, hi))),
-                    _ => return Err(e.at.error("expected array and optional start, end bounds")),
-                };
-                self.borrow(source, name == "edit", bounds, env, e.at)?
-            }
-            _ => {
-                let expected = if let Some(Annotation::Scalar(t)) = ty {
-                    Some(t)
-                } else {
-                    None
-                };
-                let mut v = self.expected(e, env, expected)?;
-                if ty.is_some_and(|t| t != Annotation::Scalar(v.declared.kind)) {
-                    return Err(at.error(format!("incorrect local type: {}", v.declared)));
-                }
-                // A binding captures the current value, never the mutable slot.
-                if mutable || v.mutable || v.declared.kind.tagged() {
-                    v = self.emit(at, v.declared, |d| Inst::Copy(d, v.slot));
-                    v.mutable = mutable;
-                }
-                return Ok(Local::Scalar(v));
-            }
-        };
-        if mutable
-            || ty.is_some_and(|t| t != Annotation::View(seq.elem, seq.access == Access::Exclusive))
-        {
-            return Err(at.error("use let with the matching view[T] or edit[T] type"));
+        if let Some(r) = self.reference(e, env, mutable, ty)? {
+            return Ok(r);
         }
-        Ok(Local::Sequence(seq))
-    }
+        if self.is_memory(e, env) {
+            let mut seq = self.memory_expr(e, env)?;
+            if self.unit.places[seq.id].owner {
+                if ty.is_some_and(|t| t != Annotation::Scalar(Type::Buffer)) {
+                    return Err(at.error("expected Buffer[i32] binding"));
+                }
+                seq.access = Access::Owned(mutable);
+            } else if mutable
+                || ty.is_some_and(|t| {
+                    t != Annotation::View(seq.elem, seq.access == Access::Exclusive)
+                })
+            {
+                return Err(at.error("use let with the matching view[T] or edit[T] type"));
+            }
+            return Ok(Local::Sequence(seq));
+        }
+        if let ExprKind::Array(items) = &e.kind {
+            return self.array(items, ty, mutable, env, at).map(Local::Sequence);
+        }
 
+        let expected = if let Some(Annotation::Scalar(t)) = ty {
+            Some(t)
+        } else {
+            None
+        };
+        let mut v = self.expected(e, env, expected)?;
+        if ty.is_some_and(|t| t != Annotation::Scalar(v.declared.kind)) {
+            return Err(at.error(format!("incorrect local type: {}", v.declared)));
+        }
+        // A binding captures the current value, never the mutable slot.
+        if mutable || v.mutable || v.declared.kind.tagged() {
+            v = self.emit(at, v.declared, |d| Inst::Copy(d, v.slot));
+            v.mutable = mutable;
+        }
+        if mutable && v.declared.kind.primitive().is_some() {
+            let id = self.place(at, None, false, false, false);
+            self.roots.insert(v.slot, id);
+        }
+        Ok(Local::Scalar(v))
+    }
     fn condition(&mut self, e: &Expr, env: &Env, no: usize) -> Checked<()> {
         let v = self.expr(e, env)?;
         if v.declared.kind != Type::Bool {
@@ -393,6 +420,7 @@ impl Lower<'_> {
             if seq.elem != v.declared.kind {
                 return Err(rhs.at.error("incorrect array element type"));
             }
+            self.access(seq, true, i.at);
             self.push(i.at, Inst::Store(seq.region, index, v.slot));
         } else {
             let Some(Local::Scalar(dst)) = env.get(name) else {
@@ -404,6 +432,9 @@ impl Lower<'_> {
             let v = self.expected(rhs, env, Some(dst.declared.kind))?;
             if dst.declared.kind != v.declared.kind {
                 return Err(rhs.at.error("incorrect assignment type"));
+            }
+            if let Some(&id) = self.roots.get(&dst.slot) {
+                self.push(at, Inst::Life(Event::Write(id)));
             }
             self.push(at, Inst::Set(dst.slot, v.slot));
         }
@@ -436,6 +467,7 @@ impl Lower<'_> {
         } else {
             end
         };
+        self.unit.loop_bounds.insert(index.slot, limit.slot);
         env.insert(name.into(), Local::Scalar(index));
         let head = self.label();
         let next = self.label();
@@ -445,7 +477,15 @@ impl Lower<'_> {
             Inst::Binary(d, Op::Lt, index.slot, limit.slot)
         });
         self.push(at, Inst::Jz(test.slot, done));
-        self.block(body, env, Some(Loop { next, done }))?;
+        self.block(
+            body,
+            env,
+            Some(Loop {
+                next,
+                done,
+                mark: self.cleanups.len(),
+            }),
+        )?;
         self.push(at, Inst::Label(next));
         let one = self.constant(at, Type::I32, 1);
         let inc = self.emit(at, int, |d| Inst::Binary(d, Op::Add, index.slot, one.slot));
@@ -459,6 +499,7 @@ impl Lower<'_> {
     // A loop may always make zero trips for the purposes of return checking.
     fn block(&mut self, block: &Block, mut env: Env, outer: Option<Loop>) -> Checked<bool> {
         use Statement::*;
+        let mark = self.cleanups.len();
         let mut falls = true;
         for stmt in &block.statements {
             let at = stmt.at;
@@ -478,20 +519,18 @@ impl Lower<'_> {
                 }
                 Assign(name, index, rhs) => self.assign(&env, name, index.as_ref(), rhs, at)?,
                 Pass => {}
+                Invoke(call, defer) => self.invoke(call, &env, *defer)?,
+                Match(subject, cases) if memory::allocation(subject).is_some() => {
+                    falls = self.match_allocation(subject, cases, &env, outer)?;
+                }
                 Match(subject, cases) => falls = self.selection(at, subject, cases, &env, outer)?,
                 Return(e) => {
-                    let result = self.signatures[&self.unit.name].result;
-                    let v = self.expected(e, &env, Some(result.kind))?;
-                    if v.declared.kind != result.kind {
-                        return Err(
-                            at.error(format!("return requires {result}, got {}", v.declared))
-                        );
-                    }
-                    self.push(at, Inst::Ret(v.slot));
+                    self.return_value(e, &env, at)?;
                     falls = false;
                 }
                 Break | Continue => {
                     let lp = outer.ok_or_else(|| at.error("break or continue outside loop"))?;
+                    self.cleanup(lp.mark)?;
                     self.push(
                         at,
                         Inst::Jump(if matches!(stmt.kind, Break) {
@@ -527,7 +566,15 @@ impl Lower<'_> {
                     let done = self.label();
                     self.push(at, Inst::Label(next));
                     self.condition(cond, &env, done)?;
-                    if self.block(body, env.clone(), Some(Loop { next, done }))? {
+                    if self.block(
+                        body,
+                        env.clone(),
+                        Some(Loop {
+                            next,
+                            done,
+                            mark: self.cleanups.len(),
+                        }),
+                    )? {
                         self.push(at, Inst::Jump(next));
                     }
                     self.push(at, Inst::Label(done));
@@ -535,6 +582,10 @@ impl Lower<'_> {
                 For(name, lo, hi, body) => self.range_loop(env.clone(), name, lo, hi, body, at)?,
             }
         }
+        if falls {
+            self.cleanup(mark)?;
+        }
+        self.cleanups.truncate(mark);
         Ok(falls)
     }
 }

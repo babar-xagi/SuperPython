@@ -81,6 +81,6 @@ Run `./target/release/spy check examples/unhandled.spy --json` to see the intent
 
 ## Preview limits
 
-Success and presence payloads are `i32` or `bool`. Error payloads may also be `Overflow`, `Arithmetic`, `Bounds` or `Error`. Tagged values work in local variables, calls and returns. Arrays of tagged values, nested tags, user-defined enums and borrowed return values remain future work. The entry point remains `def main() -> i32`. These operations require no heap allocation or exception runtime.
+Success and presence payloads are `i32` or `bool`. Error payloads may also be `Overflow`, `Arithmetic`, `Bounds`, `AllocError` or `Error`. Tagged values work in local variables, calls and returns. Arrays of tagged values, nested tags, and user-defined enums remain future work. See [ownership](ownership.md) for allocation failure and borrowed view returns. The entry point remains `def main() -> i32`. These operations require no heap allocation or exception runtime.
 
 [Arrays and loops](arrays-and-loops.md) · [Compiler internals](../developer/rust-compiler.md) · [Example catalog](../../examples/README.md)

@@ -1,5 +1,12 @@
 # 📝 Changelog
 
+## Rust preview · Ownership and cleanup
+
+- Added linear `Buffer[i32]` owners, `move`, explicit `release`, `system_allocator` and fallible `buffer_zeroed`. Direct x86-64 and optimized C11 builds share Linux allocation helpers.
+- Added local `ref` and `mutref`, borrowed function arguments, shared view returns from one inferred input and shorter reborrows. Loans now end at their last possible use. A write after a reader's final use may compile where the earlier block-based rule rejected it.
+- Added `unit` calls and `defer` for cleanup on normal block completion, return, failed `try`, break and continue. The JSON IR exposes lifetime events and releases.
+- Added [user examples](doc/user/ownership.md), [compiler notes](doc/developer/ownership.md) and [regression tests](tests/native/memory.rs). The Python reference remains at P0.
+
 ## Rust preview · Typed errors and safe access
 
 - Added `Option[T]`, `Result[T, E]`, constructors, exhaustive `match` statements and explicit `try` propagation. The compiler checks pending results across branches, overwrites and early exits.

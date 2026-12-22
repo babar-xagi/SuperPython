@@ -1,0 +1,10 @@
+# Reading through the old binding after a transfer must fail.
+def main() -> i32:
+    let allocator = system_allocator()
+    match buffer_zeroed(allocator, 4):
+        case ok(data):
+            let owned = move data
+            defer release(move owned)
+            return len(data)
+        case err(_):
+            return 1
