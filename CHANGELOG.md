@@ -1,5 +1,12 @@
 # 📝 Changelog
 
+## Rust preview · Typed errors and safe access
+
+- Added `Option[T]`, `Result[T, E]`, constructors, exhaustive `match` statements and explicit `try` propagation. The compiler checks pending results across branches, overwrites and early exits.
+- Added `get` for optional indexed reads and checked addition, subtraction, multiplication, division and remainder. See the [user guide](doc/user/typed-errors.md).
+- Extended both native backends and the JSON IR. Tagged functions use a private packed representation. The Python reference remains at P0.
+- Reserved `Result`, `Option` and the supported standard error type names. Constructor and checked operation names remain available as local names. They cannot be redefined as functions.
+
 ## Rust preview · Arrays and checked control flow
 
 - Added `let` and `var`, assignment, `if/elif/else`, range `for`, `while`, `break`, `continue` and `pass`.

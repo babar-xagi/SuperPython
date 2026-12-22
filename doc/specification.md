@@ -2,7 +2,7 @@
 
 **Edition 1 · Design baseline 1.0 · Source extension `.spy` · Compiler `spy`**
 
-This is the language contract for the Rust compiler. It fixes the language rules, the order in which to implement them and the evidence required to claim support. The Python reference implements P0. The [Rust compiler](developer/rust-compiler.md) also supports [checked control flow and local arrays](user/arrays-and-loops.md). Full Core and later profiles remain design targets.
+This is the language contract for the Rust compiler. It fixes the language rules, the order in which to implement them and the evidence required to claim support. The Python reference implements P0. The [Rust compiler](developer/rust-compiler.md) also supports [checked control flow and local arrays](user/arrays-and-loops.md) and [typed errors](user/typed-errors.md). Full Core and later profiles remain design targets.
 
 > **SPython ka bunyadi usool** — Developer code aur function ki signature dekh kar samajh sake ke memory kahan se aayegi, uska owner kaun hoga, execution kahan branch karegi aur kya fail ho sakta hai. Compiler har safety claim ka saboot ya uski had dikhaye. Kisi cheez ko sirf is liye verified na kahein ke program compile ho gaya.
 >
@@ -39,7 +39,8 @@ SPython is a statically typed general-purpose language for native applications, 
 | Profile | Required capabilities | State in this workspace |
 |---|---|---|
 | **P0 · Preview** | Single file, signed 32-bit arithmetic, booleans, typed locals, calls, terminal branches, literal range contracts | Implemented subset. See [frontend.py](../compiler/frontend.py) and [tests](../tests/test_compiler.py) |
-| **Rust preview beyond P0** | Mutable locals, branches, range and while loops, fixed arrays and lexical slices | [Native tests](../tests/native.rs). Uses `i32` indices and proof-required slicing pending `usize` and `Result` |
+| **Rust preview beyond P0** | Mutable locals, branches, range and while loops, fixed arrays and lexical slices | [Native tests](../tests/native.rs). Uses `i32` indices and proof-required slicing pending `usize` and fallible borrowed slices |
+| **Rust typed errors** | Scalar `Result` and `Option`, `match`, `try`, checked arithmetic and `get` | [Backend and rejection tests](../tests/native/tagged.rs). Standard categories currently include `Overflow`, `Arithmetic` and `Bounds` |
 | **Core** | Full host grammar below, static typing, aggregates, loops, results, moves, loans, effects, explicit allocation and modules | Edition 1 target |
 | **System** | Core plus explicit C boundaries and trusted memory primitives | Optional target profile |
 | **Tasks** | Scoped concurrency with an externally supplied execution budget | Optional library and compiler profile |
@@ -495,6 +496,8 @@ An `if` executes the first matching suite. A `while` re-evaluates its condition 
 There are no implicit user callbacks for arithmetic, comparison, conversion, iteration or cleanup. No statement can implicitly throw an exception. A standalone call must produce unit. Ignoring an error by dropping its Result is invalid.
 
 ### Errors are values
+
+> **Rust preview.** Success and presence payloads support `i32` and `bool`. Error payloads also support `Overflow`, `Arithmetic`, `Bounds` and the standard `Error` union over these categories. Constructors, calls, local bindings, assignment, explicit propagation and exhaustive two-arm matches are implemented. See [working examples](user/typed-errors.md). Cleanup, additional standard categories and general enums remain Edition 1 targets.
 
 `try expr` requires `expr` to have type `Result[T, E]` and the surrounding function to return a compatible Result. Success yields T. Failure returns the error immediately after the relevant cleanups. It cannot be used with Option or implicitly inserted by the compiler.
 

@@ -26,6 +26,91 @@ pub type Checked<T> = Result<T, Diagnostic>;
 pub enum Type {
     I32,
     Bool,
+    Fault(Atom),
+    Option(Atom),
+    Result(Atom, Atom),
+}
+
+/// One-word payloads in the preview. Standard errors carry a distinct
+/// category code even after propagation into Error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Atom {
+    I32,
+    Bool,
+    Overflow,
+    Arithmetic,
+    Bounds,
+    Error,
+}
+impl Atom {
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "i32" => Self::I32,
+            "bool" => Self::Bool,
+            "Overflow" => Self::Overflow,
+            "Arithmetic" => Self::Arithmetic,
+            "Bounds" => Self::Bounds,
+            "Error" => Self::Error,
+            _ => return None,
+        })
+    }
+    pub fn code(self) -> Option<i32> {
+        match self {
+            Self::Overflow => Some(1),
+            Self::Arithmetic => Some(2),
+            Self::Bounds => Some(3),
+            _ => None,
+        }
+    }
+    pub fn ty(self) -> Type {
+        match self {
+            Self::I32 => Type::I32,
+            Self::Bool => Type::Bool,
+            _ => Type::Fault(self),
+        }
+    }
+    pub fn propagates_to(self, target: Self) -> bool {
+        self == target || (self.code().is_some() && target == Self::Error)
+    }
+}
+impl Type {
+    pub fn tagged(self) -> bool {
+        matches!(self, Self::Option(_) | Self::Result(..))
+    }
+    pub fn primitive(self) -> Option<Atom> {
+        match self {
+            Self::I32 => Some(Atom::I32),
+            Self::Bool => Some(Atom::Bool),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Math {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+}
+impl Math {
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "checked_add" => Self::Add,
+            "checked_sub" => Self::Sub,
+            "checked_mul" => Self::Mul,
+            "checked_div" => Self::Div,
+            "checked_rem" => Self::Rem,
+            _ => return None,
+        })
+    }
+    pub fn error(self) -> Atom {
+        match self {
+            Self::Div | Self::Rem => Atom::Arithmetic,
+            _ => Atom::Overflow,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +127,20 @@ pub enum Op {
 }
 
 impl Op {
+    pub fn accepts(self, a: Type, b: Type) -> bool {
+        if a == Type::I32 && b == Type::I32 {
+            return true;
+        }
+        if !matches!(self, Self::Eq | Self::Ne) {
+            return false;
+        }
+        match (a, b) {
+            (Type::Bool, Type::Bool) => true,
+            // A widened standard error retains its original category.
+            (Type::Fault(x), Type::Fault(y)) => x.propagates_to(y) || y.propagates_to(x),
+            _ => false,
+        }
+    }
     pub fn symbol(self) -> &'static str {
         match self {
             Self::Add => "+",
@@ -72,6 +171,7 @@ pub enum ExprKind {
     Int(i32),
     Bool(bool),
     Name(String),
+    Try(Box<Expr>),
     Array(Vec<Expr>),
     Index(String, Box<Expr>),
     Slice(String, Box<Expr>, Box<Expr>),
@@ -111,7 +211,14 @@ pub struct Stmt {
     pub at: Pos,
     pub kind: Statement,
 }
+pub struct Case {
+    pub at: Pos,
+    pub variant: String,
+    pub binding: Option<String>,
+    pub body: Block,
+}
 pub enum Statement {
+    Match(Expr, Vec<Case>),
     Bind {
         name: String,
         mutable: bool,

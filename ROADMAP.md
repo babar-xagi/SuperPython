@@ -8,8 +8,8 @@ The [Edition 1 specification](doc/specification.md) defines the target language.
 | ✅ P0 Rust frontend | Parse the documented P0 subset independently of Python | Match accepted and rejected fixtures, ranges and source locations |
 | ✅ P0 native parity | Generate native code from checked Rust IR | Compare executable behavior with the reference, including signed boundaries and nested calls |
 | ✅ Rust · checked control flow | Local arrays, lexical slices, mutable variables and loops | Exercise both native paths and reject invalid bounds, loans, types and exits |
-| Next · Typed errors | Tagged results, fallible indexing and explicit propagation | Verify handling of every success and error path |
-| Ownership | Add borrowed signatures, moves, regions and explicit allocator effects | Reject stale loans, double releases and release while borrowed |
+| ✅ Rust · Typed errors | Scalar `Result` and `Option`, checked arithmetic, `get`, `try` and exhaustive `match` | Test both variants, early propagation, missing handlers and numeric boundaries on both backends |
+| Next · Ownership | Add borrowed signatures, moves, regions and explicit allocator effects | Reject stale loans, double releases and release while borrowed |
 | Incremental analysis | Track dependencies across modules and toolchain changes | Match clean rebuilds after body, interface, contract and target edits |
 | Specialized profiles | Add system interfaces, scoped tasks, CUDA and optional proof replay separately | Pass each profile's acceptance tests, including device tests on real hardware |
 | Self-hosting | Build the compiler in SPython | Compare staged builds and run the same conformance suite on each stage |

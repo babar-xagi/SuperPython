@@ -2,7 +2,7 @@
 
 **Simple, Safe, Static, Super.** 🐍
 
-SuperPython is the home of **SPython**, a statically typed language with indentation-based syntax and native Linux output. The Rust `spy` compiler supports [arrays, slices and checked loops](doc/user/arrays-and-loops.md). A separate Python implementation serves as the P0 scalar reference. The resulting executables run without a Python interpreter.
+SuperPython is the home of **SPython**, a statically typed language with indentation-based syntax and native Linux output. The Rust `spy` compiler supports [arrays, slices and checked loops](doc/user/arrays-and-loops.md) plus [typed errors and safe lookups](doc/user/typed-errors.md). A separate Python implementation serves as the P0 scalar reference. The resulting executables run without a Python interpreter.
 
 [Get started](doc/user/README.md) · [Examples](examples/README.md) · [Compiler guide](doc/developer/README.md) · [Specification](doc/specification.md) · [Roadmap](ROADMAP.md)
 
@@ -43,7 +43,8 @@ The compiler checks the body for every input from 0 to 100 using integer bounds.
 
 | Works in the preview | Planned for later editions |
 |---|---|
-| `i32`, `bool`, `let`, `var`, calls, branches and loops | Records, generics and typed errors |
+| `i32`, `bool`, `let`, `var`, calls, branches and loops | Records and generics |
+| `Result`, `Option`, `try`, exhaustive `match`, checked arithmetic and `get` | User-defined enums and nested payloads |
 | Local arrays, shared views, exclusive edits and checked indexing | Borrowed function parameters, moves and explicit allocation |
 | Integer contracts and overflow checks | Effect checking |
 | Direct x86-64 assembly, optimized C11 and AArch64 cross-builds | LLVM and device kernels |

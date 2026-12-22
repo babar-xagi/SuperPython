@@ -411,3 +411,6 @@ fn inspect_checked_ir_and_back_edges() {
     );
     f.rejects("var i = 0\nwhile i < 500:\n    if i >= 400:\n        return 2147483647 + 1\n    i = i + 1\nreturn 0","overflow");
 }
+
+#[path = "native/tagged.rs"]
+mod tagged;

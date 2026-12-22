@@ -1,5 +1,6 @@
 //! Check all function bodies against their declared contracts, then expose verified IR.
 mod flow;
+mod handling;
 mod lower;
 use crate::syntax::*;
 use std::collections::{HashMap, HashSet};
@@ -17,6 +18,7 @@ impl fmt::Display for Range {
         let name = match self.kind {
             Type::I32 => "i32",
             Type::Bool => "bool",
+            t => return write!(f, "{t:?}"),
         };
         write!(f, "{name}[{}, {}]", self.low, self.high)
     }
@@ -26,7 +28,8 @@ impl Range {
     fn full(kind: Type) -> Self {
         let (low, high) = match kind {
             Type::I32 => (i32::MIN as i64, i32::MAX as i64),
-            Type::Bool => (0, 1),
+            Type::Bool | Type::Option(_) | Type::Result(..) => (0, 1),
+            Type::Fault(_) => (1, 3),
         };
         Self { kind, low, high }
     }
@@ -61,7 +64,7 @@ impl Range {
     }
 
     fn binary(self, op: Op, rhs: Self, at: Pos) -> Checked<Self> {
-        if self.kind != Type::I32 || rhs.kind != Type::I32 {
+        if !op.accepts(self.kind, rhs.kind) {
             let operation = if op.precedence() == 1 {
                 "comparison"
             } else {
@@ -156,6 +159,10 @@ pub struct Region {
 #[derive(Debug)]
 pub enum Inst {
     Arg(Slot, usize),
+    Pack(Slot, bool, Slot),
+    Payload(Slot, Slot, Type),
+    CheckedMath(Slot, Math, Slot, Slot),
+    Get(Slot, Region, Slot),
     Const(Slot, i32, Type),
     Copy(Slot, Slot),
     Set(Slot, Slot),
@@ -173,7 +180,10 @@ pub enum Inst {
 
 pub struct Unit {
     pub name: String,
-    pub params: usize,
+    pub params: Vec<Type>,
+    pub result: Type,
+    /// Tagged values reserve adjacent discriminator and payload slots.
+    pub tagged: HashMap<Slot, Type>,
     pub slots: usize,
     pub code: Vec<Inst>,
 }
@@ -197,6 +207,7 @@ pub fn analyze(functions: &[Function]) -> Checked<Vec<Unit>> {
     let mut units = Vec::new();
     for f in functions {
         let (unit, positions) = lower::function(f, &signatures)?;
+        handling::verify(&unit, &positions)?;
         flow::verify(&unit, &positions, &signatures)?;
         units.push(unit);
     }

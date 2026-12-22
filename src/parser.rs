@@ -111,8 +111,9 @@ impl<'s> Parser<'s> {
     fn binding_name(&mut self) -> Checked<String> {
         if matches!(
             self.current().text,
-            "result" | "len" | "slice" | "view" | "edit" | "Array"
-        ) {
+            "result" | "len" | "slice" | "view" | "edit" | "Array" | "Result" | "Option"
+        ) || Atom::named(self.current().text).is_some()
+        {
             return Err(self
                 .current()
                 .at
@@ -120,13 +121,35 @@ impl<'s> Parser<'s> {
         }
         self.name()
     }
+    fn atom(&mut self, allow_error: bool) -> Checked<Atom> {
+        let t = self.current();
+        let a = Atom::named(t.text)
+            .filter(|a| allow_error || matches!(a, Atom::I32 | Atom::Bool))
+            .ok_or_else(|| {
+                t.at.error(if allow_error {
+                    "expected error type"
+                } else {
+                    "expected i32 or bool payload"
+                })
+            })?;
+        self.index += 1;
+        Ok(a)
+    }
     fn ty(&mut self) -> Checked<Type> {
-        if self.take("i32") {
-            Ok(Type::I32)
-        } else if self.take("bool") {
-            Ok(Type::Bool)
+        let result = self.take("Result");
+        if result || self.take("Option") {
+            self.expect("[")?;
+            let payload = self.atom(false)?;
+            let ty = if result {
+                self.expect(",")?;
+                Type::Result(payload, self.atom(true)?)
+            } else {
+                Type::Option(payload)
+            };
+            self.expect("]")?;
+            Ok(ty)
         } else {
-            Err(self.current().at.error("expected i32 or bool annotation"))
+            Ok(self.atom(true)?.ty())
         }
     }
     fn suite(&mut self) -> Checked<()> {
@@ -140,6 +163,13 @@ impl<'s> Parser<'s> {
             return Err(at.error("only function definitions allowed at module level"));
         }
         let name = self.binding_name()?;
+        // Constructor and intrinsic names are contextual. Existing programs
+        // may use e.g. ok as a bool parameter, but cannot redefine ok(...).
+        if matches!(name.as_str(), "ok" | "err" | "some" | "none" | "get")
+            || Math::named(&name).is_some()
+        {
+            return Err(at.error("reserved builtin function name"));
+        }
         self.expect("(")?;
         let mut params = Vec::new();
         while self.current().text != ")" {
@@ -195,7 +225,7 @@ impl<'s> Parser<'s> {
         }
         self.index += 1;
         self.expect("[")?;
-        let elem = self.ty()?;
+        let elem = self.atom(false)?.ty();
         let ty = if head == "Array" {
             self.expect(",")?;
             let size = self.current();
@@ -233,6 +263,32 @@ impl<'s> Parser<'s> {
         Ok(Statement::Branch(cond, yes, no))
     }
 
+    fn selection(&mut self, depth: usize) -> Checked<Statement> {
+        let subject = self.expr(1, 0)?;
+        self.suite()?;
+        let mut cases = Vec::new();
+        while !self.take(DEDENT) {
+            let at = self.current().at;
+            self.expect("case")?;
+            let variant = self.name()?;
+            self.expect("(")?;
+            let binding = if variant == "none" || self.take("_") {
+                None
+            } else {
+                Some(self.binding_name()?)
+            };
+            self.expect(")")?;
+            let body = self.body(depth)?;
+            cases.push(Case {
+                at,
+                variant,
+                binding,
+                body,
+            });
+        }
+        Ok(Statement::Match(subject, cases))
+    }
+
     fn block(&mut self, depth: usize) -> Checked<Block> {
         if depth > 64 {
             return Err(self.current().at.error("block nesting limit exceeded"));
@@ -242,6 +298,8 @@ impl<'s> Parser<'s> {
             let at = self.current().at;
             let kind = if self.take("if") {
                 self.branch(depth)?
+            } else if self.take("match") {
+                self.selection(depth)?
             } else if self.take("while") {
                 Statement::While(self.expr(1, 0)?, self.body(depth)?)
             } else if self.take("for") {
@@ -351,7 +409,9 @@ impl<'s> Parser<'s> {
 
     fn primary(&mut self, depth: usize) -> Checked<Expr> {
         let at = self.current().at;
-        let kind = if self.take("(") {
+        let kind = if self.take("try") {
+            ExprKind::Try(Box::new(self.expr(4, depth + 1)?))
+        } else if self.take("(") {
             let e = self.expr(1, depth + 1)?;
             self.expect(")")?;
             return Ok(e);

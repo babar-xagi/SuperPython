@@ -1,0 +1,13 @@
+# Addition can overflow. Division can fail even when the addition succeeds.
+def calculate(x: i32, divisor: i32) -> Result[i32, Error]:
+    let total = try checked_add(x, 2)
+    return ok(try checked_div(total, divisor))
+
+def main() -> i32:
+    match calculate(82, 2):
+        case ok(answer):
+            return answer
+        case err(problem):
+            if problem == Overflow:
+                return 1
+            return 2

@@ -1,6 +1,6 @@
 # 🦀 Rust compiler guide
 
-The `spy` binary implements P0 and the [arrays and control flow preview](../user/arrays-and-loops.md) directly in Rust. It reads a single `.spy` file, checks every definition and emits a freestanding Linux program. The Python preview is retained as a separate executable reference for tests. You can build and run the Rust CLI without Python.
+The `spy` binary implements P0, [arrays and control flow](../user/arrays-and-loops.md) and [typed errors](../user/typed-errors.md) directly in Rust. It reads a single `.spy` file, checks every definition and emits a freestanding Linux program. The Python preview is retained as a separate executable reference for tests. You can build and run the Rust CLI without Python.
 
 ## Build and use
 
@@ -87,11 +87,40 @@ A whole-array loan reuses the original descriptor. The lowerer checks access aga
 4. Process the first 128 backward transfers per header directly. Then record an invariant and widen expanding endpoints to type limits until the next state is covered. This budget affects analysis precision. Executables still contain real loops with no iteration cap. A long accumulation can be rejected even when mathematically safe.
 5. Check preconditions at calls and postconditions at reachable returns. Each instruction has a source position. Arguments retain their individual positions. A failed proof stops compilation before object lookup.
 
+## 🧩 Tagged values and explicit failure edges
+
+Inspect `./target/release/spy ir examples/checked.spy --json`. In `calculate` each `try` adds one possible early return. The [tagged lowerer](../../src/check/lower/tagged.rs) evaluates a subject once and emits ordinary labels, jumps and returns. Only the corresponding branch extracts its payload.
+
+```mermaid
+flowchart TD
+    A[checked_add] --> B{Success?}
+    B -->|no| C[Return err with Overflow]
+    B -->|yes| D[Extract sum]
+    D --> E[checked_div]
+    E --> F{Success?}
+    F -->|no| G[Return err with Arithmetic]
+    F -->|yes| H[Return ok with quotient]
+```
+
+| JSON operation | Meaning |
+|---|---|
+| `pack dst present value` | Construct a tagged value. Success and presence use tag 1. Failure and absence use tag 0 |
+| `jz_tag src label` | Branch to the failure or absence arm |
+| `payload dst src` | Extract the active payload with its variant's type |
+| `get dst base offset len i` | Check the signed index against the logical length before reading storage |
+| `checked_add`, `checked_sub`, `checked_mul`, `checked_div`, `checked_rem` | Take destination and two input slots and produce a tagged result |
+
+**Checking.** [handling.rs](../../src/check/handling.rs) tracks pending Result slots with a forward worklist. A join takes the union. A second definition cannot overwrite a pending value. Passing, copying or returning transfers responsibility. A match or try consumes the obligation at its tag test. A return with another obligation still pending is rejected. The pass follows both structural edges even for constant conditions. [flow.rs](../../src/check/flow.rs) separately tracks tag and payload intervals, including known constant arithmetic outcomes. It never assumes a successful lookup on an uncertain index.
+
+**Internal calling convention.** The low 32 bits hold the payload. Bit 32 holds the tag. All higher bits are zero. The standard error codes are 1 for Overflow, 2 for Arithmetic and 3 for Bounds. A widened error preserves this code. Absence uses a zero payload. The direct backend reserves two adjacent four-byte slots and passes the pair in one 64-bit register. C11 uses `unsigned long long` in definitions, prototypes and calls. These details are private to the compiler.
+
+**Machine safety.** Direct addition, subtraction and multiplication branch on the signed overflow flag. C11 computes in signed 64-bit arithmetic before narrowing. Both paths guard division and remainder against zero and the minimum integer paired with −1. For `get`, x86-64 uses an unsigned bounds comparison to reject negative indices too. C11 selects the read only in the valid branch. [Native fixtures](../../tests/native/tagged.rs) run the same boundary cases through both backends.
+
 ## Compatibility and limits
 
-Use four spaces and ASCII identifiers. Functions have up to six scalar parameters. Integer literals support decimal, binary and hexadecimal. Excessive nesting and expression chains are rejected. The Python reference covers the original P0 fixtures. Rust adds block-scoped array loans and reserves the built-in names described in the [changelog](../../CHANGELOG.md).
+Use four spaces and ASCII identifiers. Functions have up to six scalar or tagged parameters. Integer literals support decimal, binary and hexadecimal. Excessive nesting and expression chains are rejected. The Python reference covers the original P0 fixtures. Rust adds block-scoped array loans and reserves the built-in names described in the [changelog](../../CHANGELOG.md).
 
-The Rust CLI does not yet implement borrowed signatures, general ownership, dynamic allocation, typed errors, effect checking, LLVM, CUDA or `spy explain`. Interval checks establish specific safety properties. They do not prove termination or algorithm correctness.
+The Rust CLI does not yet implement borrowed signatures, general ownership, dynamic allocation, general enums, effect checking, LLVM, CUDA or `spy explain`. Interval checks establish specific safety properties. They do not prove termination or algorithm correctness.
 
 ## Verify a change
 

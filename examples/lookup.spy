@@ -1,0 +1,11 @@
+# The index is unrestricted. Only a successful lookup reads an element.
+def lookup(index: i32) -> Option[i32]:
+    let data = [7, 42, 9]
+    return get(view(data), index)
+
+def main() -> i32:
+    match lookup(1):
+        case none():
+            return 0
+        case some(value):
+            return value

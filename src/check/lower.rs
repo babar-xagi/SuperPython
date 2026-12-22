@@ -1,6 +1,7 @@
 //! Lower well-typed statements once. The flow pass checks all reachable
 //! executions of these instructions, including later trips around a loop.
 use super::*;
+mod tagged;
 
 #[derive(Clone, Copy)]
 struct Scalar {
@@ -53,7 +54,9 @@ pub(super) fn function(
         signatures,
         unit: Unit {
             name: f.name.clone(),
-            params: sig.params.len(),
+            params: f.params.iter().map(|(_, t)| *t).collect(),
+            result: f.result,
+            tagged: HashMap::new(),
             slots: 0,
             code: Vec::new(),
         },
@@ -123,7 +126,13 @@ impl Lower<'_> {
         self.labels
     }
     fn emit(&mut self, at: Pos, declared: Range, inst: impl FnOnce(Slot) -> Inst) -> Scalar {
-        let slot = self.reserve(1);
+        let slot = if declared.kind.tagged() {
+            let slot = self.reserve(2);
+            self.unit.tagged.insert(slot, declared.kind);
+            slot
+        } else {
+            self.reserve(1)
+        };
         self.push(at, inst(slot));
         Scalar {
             slot,
@@ -150,20 +159,37 @@ impl Lower<'_> {
         Ok(v.slot)
     }
     fn expr(&mut self, e: &Expr, env: &Env) -> Checked<Scalar> {
+        self.expected(e, env, None)
+    }
+    fn expected(&mut self, e: &Expr, env: &Env, expected: Option<Type>) -> Checked<Scalar> {
         let at = e.at;
         match &e.kind {
+            ExprKind::Try(inner) => self.propagate(at, inner, env),
+            ExprKind::Call(name, args)
+                if matches!(name.as_str(), "some" | "none" | "ok" | "err") =>
+            {
+                self.construct(at, name, args, env, expected)
+            }
+            ExprKind::Call(name, args) if name == "get" => self.get(at, args, env),
             ExprKind::Int(x) => Ok(self.constant(at, Type::I32, *x)),
             ExprKind::Bool(x) => Ok(self.constant(at, Type::Bool, i32::from(*x))),
-            ExprKind::Name(name) => match env.get(name) {
-                Some(Local::Scalar(v)) => Ok(*v),
-                Some(_) => Err(at.error("an array or slice cannot be used as a scalar")),
-                None => Err(at.error(format!("unknown local {name}"))),
-            },
+            ExprKind::Name(name) => {
+                if let Some(category) = Atom::named(name)
+                    && let Some(code) = category.code()
+                {
+                    return Ok(self.constant(at, category.ty(), code));
+                }
+                match env.get(name) {
+                    Some(Local::Scalar(v)) => Ok(*v),
+                    Some(_) => Err(at.error("an array or slice cannot be used as a scalar")),
+                    None => Err(at.error(format!("unknown local {name}"))),
+                }
+            }
             ExprKind::Binary(op, left, right) => {
                 let a = self.expr(left, env)?;
                 let b = self.expr(right, env)?;
                 let cmp = op.precedence() == 1;
-                if a.declared.kind != Type::I32 || b.declared.kind != Type::I32 {
+                if !op.accepts(a.declared.kind, b.declared.kind) {
                     return Err(at.error(if cmp {
                         "comparison expects i32 operands"
                     } else {
@@ -194,6 +220,9 @@ impl Lower<'_> {
                 })
             }
             ExprKind::Call(name, args) => {
+                if let Some(op) = Math::named(name) {
+                    return self.checked_math(at, op, args, env);
+                }
                 let sig = self
                     .signatures
                     .get(name)
@@ -204,7 +233,7 @@ impl Lower<'_> {
                 }
                 let mut slots = Vec::new();
                 for (arg, (param, expected)) in args.iter().zip(&sig.params) {
-                    let v = self.expr(arg, env)?;
+                    let v = self.expected(arg, env, Some(expected.kind))?;
                     if v.declared.kind != expected.kind {
                         return Err(arg.at.error(format!(
                             "{name}.{param} requires {expected}, got {}",
@@ -237,6 +266,9 @@ impl Lower<'_> {
         let mut slots = Vec::new();
         for item in items {
             let v = self.expr(item, env)?;
+            if v.declared.kind.primitive().is_none() {
+                return Err(item.at.error("array elements must be i32 or bool"));
+            }
             if *elem.get_or_insert(v.declared.kind) != v.declared.kind {
                 return Err(item.at.error("incorrect array element type"));
             }
@@ -312,12 +344,17 @@ impl Lower<'_> {
                 self.borrow(source, name == "edit", bounds, env, e.at)?
             }
             _ => {
-                let mut v = self.expr(e, env)?;
+                let expected = if let Some(Annotation::Scalar(t)) = ty {
+                    Some(t)
+                } else {
+                    None
+                };
+                let mut v = self.expected(e, env, expected)?;
                 if ty.is_some_and(|t| t != Annotation::Scalar(v.declared.kind)) {
                     return Err(at.error(format!("incorrect local type: {}", v.declared)));
                 }
                 // A binding captures the current value, never the mutable slot.
-                if mutable || v.mutable {
+                if mutable || v.mutable || v.declared.kind.tagged() {
                     v = self.emit(at, v.declared, |d| Inst::Copy(d, v.slot));
                     v.mutable = mutable;
                 }
@@ -364,7 +401,7 @@ impl Lower<'_> {
             if !dst.mutable {
                 return Err(at.error(format!("{name} is immutable")));
             }
-            let v = self.expr(rhs, env)?;
+            let v = self.expected(rhs, env, Some(dst.declared.kind))?;
             if dst.declared.kind != v.declared.kind {
                 return Err(rhs.at.error("incorrect assignment type"));
             }
@@ -441,9 +478,10 @@ impl Lower<'_> {
                 }
                 Assign(name, index, rhs) => self.assign(&env, name, index.as_ref(), rhs, at)?,
                 Pass => {}
+                Match(subject, cases) => falls = self.selection(at, subject, cases, &env, outer)?,
                 Return(e) => {
-                    let v = self.expr(e, &env)?;
                     let result = self.signatures[&self.unit.name].result;
+                    let v = self.expected(e, &env, Some(result.kind))?;
                     if v.declared.kind != result.kind {
                         return Err(
                             at.error(format!("return requires {result}, got {}", v.declared))

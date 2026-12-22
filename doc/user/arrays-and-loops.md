@@ -46,7 +46,7 @@ The array owns the five elements. The edit borrows positions 1, 2 and 3 until th
 | `let empty: Array[i32, 0] = []` | An empty literal needs an explicit type. Length is zero and no index is valid |
 | `let x = flags[0]` | Read one scalar. Indices start at zero and cannot be negative |
 
-All declarations need initializers. Names belong to their block. Redeclaring a visible name is an error. This milestone supports local arrays and slices. Function arguments and results remain scalar. Whole-array reassignment, resizing, nested arrays and returning a local view are outside this subset.
+All declarations need initializers. Names belong to their block. Redeclaring a visible name is an error. This milestone supports local arrays and slices. Function signatures support scalars and [tagged values](typed-errors.md). Whole-array reassignment, resizing, nested arrays and returning a local view are outside this subset.
 
 ## ✂️ Borrowing a range
 
@@ -62,7 +62,7 @@ Use a named source and bind the result with `let` or an immutable typed declarat
 
 A shared view allows other readers, including subviews. It prevents owner writes. An exclusive edit blocks other access through the owner. Loans cover the entire owner until the declaring block ends, even for disjoint ranges. Reborrowing an edit is unsupported. `let w = edit(a)` fixes which storage `w` refers to while allowing `w[0] = 7` when the index is valid.
 
-The compiler requires proof of `0 <= start <= end <= len(a)` and `0 <= i < len(s)`. An empty slice at the end is valid. These formulas describe the proof obligations. Write separate comparisons in source. The preview uses `i32` indices and lengths. Edition 1 plans `usize` and a fallible `slice` returning `Result`.
+For an unknown index use [`get(s, i)`](typed-errors.md) to receive an `Option`. For direct access the compiler requires proof of `0 <= start <= end <= len(a)` and `0 <= i < len(s)`. An empty slice at the end is valid. These formulas describe the proof obligations. Write separate comparisons in source. The preview uses `i32` indices and lengths. Edition 1 plans `usize` and a fallible `slice` returning `Result`.
 
 ## 🚦 Branches and loops
 

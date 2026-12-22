@@ -65,7 +65,7 @@ fn branch(state: &mut State, prev: &Inst, test: Slot, truth: bool) -> Option<()>
     if flag < state[test].low || flag > state[test].high {
         return None;
     }
-    state[test] = Range::point(Type::Bool, flag);
+    state[test] = Range::point(state[test].kind, flag);
     if let Inst::Binary(dst, op, a, b) = *prev
         && dst == test
     {
@@ -191,8 +191,65 @@ pub(super) fn verify(
         let at = positions[pc];
         match &unit.code[pc] {
             Arg(dst, i) => s[*dst] = sig.params[*i].1,
+            Pack(d, present, v) => {
+                s[*d] = Range::point(unit.tagged[d], i64::from(*present));
+                s[*d + 1] = Range {
+                    kind: Type::I32,
+                    ..s[*v]
+                };
+            }
+            Payload(d, src, kind) => {
+                // The active variant establishes the payload type. Only
+                // preserve a tighter interval when it fits that domain.
+                let value = Range {
+                    kind: *kind,
+                    ..s[*src + 1]
+                };
+                let full = Range::full(*kind);
+                s[*d] = if value.fits(full) { value } else { full };
+            }
+            CheckedMath(d, op, a, b) => {
+                s[*d] = Range::full(unit.tagged[d]);
+                s[*d + 1] = Range::full(Type::I32);
+                let (x, y) = (s[*a], s[*b]);
+                if x.low == x.high && y.low == y.high {
+                    let (x, y) = (x.low as i32, y.low as i32);
+                    let value = match op {
+                        Math::Add => x.checked_add(y),
+                        Math::Sub => x.checked_sub(y),
+                        Math::Mul => x.checked_mul(y),
+                        Math::Div => x.checked_div(y),
+                        Math::Rem => x.checked_rem(y),
+                    };
+                    s[*d] = Range::point(unit.tagged[d], i64::from(value.is_some()));
+                    if let Some(n) = value {
+                        s[*d + 1] = Range::point(Type::I32, n.into());
+                    }
+                }
+            }
+            Get(d, r, i) => {
+                // Both backends guard the read. A definitely valid lookup
+                // also retains the possible values of the selected cells.
+                s[*d] = Range::full(unit.tagged[d]);
+                s[*d + 1] = Range::full(Type::I32);
+                if s[*i].high < 0 || s[*i].low >= s[r.len].high {
+                    s[*d] = Range::point(unit.tagged[d], 0);
+                } else if let Ok(cells) = indices(&s, *r, *i, at) {
+                    s[*d] = Range::point(unit.tagged[d], 1);
+                    let values = s[cells].iter().copied().reduce(Range::join).unwrap();
+                    s[*d + 1] = Range {
+                        kind: Type::I32,
+                        ..values
+                    };
+                }
+            }
             Const(dst, x, kind) => s[*dst] = Range::point(*kind, (*x).into()),
-            Copy(d, v) | Set(d, v) => s[*d] = s[*v],
+            Copy(d, v) | Set(d, v) => {
+                s[*d] = s[*v];
+                if unit.tagged.contains_key(d) {
+                    s[*d + 1] = s[*v + 1];
+                }
+            }
             Binary(d, op, a, b) => s[*d] = s[*a].binary(*op, s[*b], at)?,
             Array(base, items) => {
                 for (i, v) in items.iter().enumerate() {
@@ -231,6 +288,9 @@ pub(super) fn verify(
                     }
                 }
                 s[*d] = callee.result;
+                if callee.result.kind.tagged() {
+                    s[*d + 1] = Range::full(Type::I32);
+                }
             }
             Ret(slot) => {
                 let actual = s[*slot];
