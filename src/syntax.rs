@@ -72,12 +72,15 @@ pub enum ExprKind {
     Int(i32),
     Bool(bool),
     Name(String),
+    Array(Vec<Expr>),
+    Index(String, Box<Expr>),
+    Slice(String, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
     Binary(Op, Box<Expr>, Box<Expr>),
 }
 
 impl Expr {
-    /// Only a name compared to a constant narrows a range in P0.
+    /// Contracts restrict a named scalar by a literal.
     pub fn bound(&self) -> Option<(&str, Op, i32)> {
         if let ExprKind::Binary(op, l, r) = &self.kind
             && op.precedence() == 1
@@ -94,19 +97,35 @@ pub struct Contract {
     pub post: bool,
     pub condition: Expr,
 }
-pub struct Binding {
-    pub at: Pos,
-    pub name: String,
-    pub ty: Type,
-    pub value: Expr,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Annotation {
+    Scalar(Type),
+    Array(Type, usize),
+    View(Type, bool),
 }
 pub struct Block {
-    pub bindings: Vec<Binding>,
-    pub exit: Exit,
+    pub statements: Vec<Stmt>,
+    pub end: Pos,
 }
-pub enum Exit {
-    Return(Pos, Expr),
-    Branch(Expr, Box<Block>, Box<Block>),
+pub struct Stmt {
+    pub at: Pos,
+    pub kind: Statement,
+}
+pub enum Statement {
+    Bind {
+        name: String,
+        mutable: bool,
+        ty: Option<Annotation>,
+        value: Expr,
+    },
+    Assign(String, Option<Expr>, Expr),
+    Return(Expr),
+    Branch(Expr, Block, Option<Block>),
+    While(Expr, Block),
+    For(String, Expr, Expr, Block),
+    Break,
+    Continue,
+    Pass,
 }
 pub struct Function {
     pub at: Pos,

@@ -1,4 +1,4 @@
-//! SPython P0 compiler. Parsing, checking and emission are entirely in Rust.
+//! SPython compiler. Parsing, checking and emission are entirely in Rust.
 mod build;
 mod check;
 mod emit;
@@ -11,11 +11,7 @@ use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
-#[command(
-    name = "spy",
-    version,
-    about = "Compile and inspect scalar SPython programs"
-)]
+#[command(name = "spy", version, about = "Compile and inspect SPython programs")]
 struct Cli {
     #[arg(value_parser=["check","ir","asm","c","build"])]
     command: String,

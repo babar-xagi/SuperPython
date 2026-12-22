@@ -2,7 +2,7 @@
 
 **Simple, Safe, Static, Super.** 🐍
 
-SuperPython is the home of **SPython**, a statically typed language with indentation-based syntax and native Linux output. The 0.1 preview compiles a small set of integer and boolean programs. The `spy` compiler is written in Rust. A separate Python implementation serves as a reference. The resulting executables run without a Python interpreter.
+SuperPython is the home of **SPython**, a statically typed language with indentation-based syntax and native Linux output. The Rust `spy` compiler supports [arrays, slices and checked loops](doc/user/arrays-and-loops.md). A separate Python implementation serves as the P0 scalar reference. The resulting executables run without a Python interpreter.
 
 [Get started](doc/user/README.md) · [Examples](examples/README.md) · [Compiler guide](doc/developer/README.md) · [Specification](doc/specification.md) · [Roadmap](ROADMAP.md)
 
@@ -43,8 +43,9 @@ The compiler checks the body for every input from 0 to 100 using integer bounds.
 
 | Works in the preview | Planned for later editions |
 |---|---|
-| `i32`, `bool`, immutable locals, calls, terminal branches | Arrays, loops, records, generics and typed errors |
-| Integer range contracts and overflow checks | Ownership, explicit allocators and effect checking |
+| `i32`, `bool`, `let`, `var`, calls, branches and loops | Records, generics and typed errors |
+| Local arrays, shared views, exclusive edits and checked indexing | Borrowed function parameters, moves and explicit allocation |
+| Integer contracts and overflow checks | Effect checking |
 | Direct x86-64 assembly, optimized C11 and AArch64 cross-builds | LLVM and device kernels |
 | Per-function object cache and JSON diagnostics | Incremental analysis, proof replay and behavior reports |
 
@@ -58,7 +59,7 @@ The [language specification](doc/specification.md) describes both the preview an
 | [compiler/](compiler/) | Python frontend, interval arithmetic, code emitters and build driver |
 | [doc/user/](doc/user/README.md) | Installation, syntax, CLI commands and common errors |
 | [doc/developer/](doc/developer/README.md) | Architecture, IR, tests and development workflow |
-| [examples/](examples/README.md) | Three runnable programs and one intentional error |
+| [examples/](examples/README.md) | Runnable programs and intentional safety errors |
 | [tests/](tests/) | Analysis, CLI, native execution and cross-build checks |
 | [benchmarks/](benchmarks/README.md) | Reproducible compiler latency measurements |
 

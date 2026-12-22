@@ -7,8 +7,9 @@ The [Edition 1 specification](doc/specification.md) defines the target language.
 | ✅ P0 reference | Preserve the Python scalar compiler | Both x86-64 paths agree on examples. Invalid fixtures fail. Object cache behavior is tested |
 | ✅ P0 Rust frontend | Parse the documented P0 subset independently of Python | Match accepted and rejected fixtures, ranges and source locations |
 | ✅ P0 native parity | Generate native code from checked Rust IR | Compare executable behavior with the reference, including signed boundaries and nested calls |
-| Next · Core control flow | Add loops, arrays, tagged results and explicit propagation | Verify bounds, initialization and every exit path |
-| Ownership | Add views, moves, regions and explicit allocator effects | Reject stale loans, double releases and release while borrowed |
+| ✅ Rust · checked control flow | Local arrays, lexical slices, mutable variables and loops | Exercise both native paths and reject invalid bounds, loans, types and exits |
+| Next · Typed errors | Tagged results, fallible indexing and explicit propagation | Verify handling of every success and error path |
+| Ownership | Add borrowed signatures, moves, regions and explicit allocator effects | Reject stale loans, double releases and release while borrowed |
 | Incremental analysis | Track dependencies across modules and toolchain changes | Match clean rebuilds after body, interface, contract and target edits |
 | Specialized profiles | Add system interfaces, scoped tasks, CUDA and optional proof replay separately | Pass each profile's acceptance tests, including device tests on real hardware |
 | Self-hosting | Build the compiler in SPython | Compare staged builds and run the same conformance suite on each stage |

@@ -1,6 +1,6 @@
 # 📖 SPython user guide
 
-The Rust compiler and Python reference both implement the **0.1 scalar preview**. Run all commands from the repository root. Examples use a Linux shell, including WSL Ubuntu.
+The Rust compiler supports [arrays, slices, mutation and loops](arrays-and-loops.md) in addition to the scalar programs shared with the Python reference. Run all commands from the repository root. Examples use a Linux shell, including WSL Ubuntu.
 
 ## 1. Check your tools
 
@@ -48,10 +48,10 @@ You can substitute `python3 spc.py` for `./target/release/spy` to try the Python
 
 - Start with a parameterless `def main() -> i32:`. A program currently occupies one file. Other functions may take up to six typed parameters. Forward calls work. Recursive call cycles are rejected.
 - Use `i32` for signed integers from −2,147,483,648 through 2,147,483,647. Use `bool` for `True` and `False`. A condition must be a boolean.
-- Locals are immutable and require an annotation, for example `x: i32 = 4`. Statements before the final return or branch must be typed bindings.
+- Use `x: i32 = 4` for a typed immutable local. Rust also supports `let x = 4`, `var x = 4`, fixed arrays, views, `if/elif/else`, `for` and `while`. See the [worked example](arrays-and-loops.md).
 - Integer arithmetic supports `+`, `-` and `*`. Comparisons support `<`, `<=`, `>`, `>=`, `==` and `!=`. Both arms of a final `if/else` must return.
 - Initial `requires` and `ensures` clauses compare a parameter or `result` to an integer literal. Each clause narrows the permitted interval. Use ordering comparisons or equality. A hole such as `x != 0` cannot be a range contract.
-- Imports, arrays, mutation, loops, dynamic allocation, exceptions and arbitrary Python expressions are outside this preview.
+- Imports, dynamic allocation, exceptions and arbitrary Python expressions are outside this preview.
 
 ## 4. Fix an overflow diagnostic
 

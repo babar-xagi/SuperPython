@@ -1,0 +1,17 @@
+# The edit ends when the if block ends. Reads below see the changed data.
+def main() -> i32:
+    var data: Array[i32, 5] = [
+        99, 4, 7, 10, 99,
+    ]
+    if len(data) >= 4:
+        let middle: edit[i32] = edit(data, 1, 4)
+        for i in 0..len(middle):
+            middle[i] = middle[i] * 2
+
+    let window: view[i32] = data[1:4]
+    var total: i32 = 0
+    var cursor = 0
+    while cursor < len(window):
+        total = total + window[cursor]
+        cursor = cursor + 1
+    return total

@@ -1,4 +1,4 @@
-//! Recursive descent for suites, precedence climbing for scalar expressions.
+//! Recursive descent for suites, precedence climbing for expressions.
 use crate::lexer::{DEDENT, END, INDENT, NL, Token, lex};
 use crate::syntax::*;
 
@@ -109,8 +109,14 @@ impl<'s> Parser<'s> {
         Ok(name.into())
     }
     fn binding_name(&mut self) -> Checked<String> {
-        if self.current().text == "result" {
-            return Err(self.current().at.error("reserved name: result"));
+        if matches!(
+            self.current().text,
+            "result" | "len" | "slice" | "view" | "edit" | "Array"
+        ) {
+            return Err(self
+                .current()
+                .at
+                .error(format!("reserved name: {}", self.current().text)));
         }
         self.name()
     }
@@ -182,46 +188,120 @@ impl<'s> Parser<'s> {
         })
     }
 
-    // Each P0 suite ends in a return or two returning branches. No fallthrough.
+    fn annotation(&mut self) -> Checked<Annotation> {
+        let head = self.current().text;
+        if !matches!(head, "Array" | "view" | "edit") {
+            return self.ty().map(Annotation::Scalar);
+        }
+        self.index += 1;
+        self.expect("[")?;
+        let elem = self.ty()?;
+        let ty = if head == "Array" {
+            self.expect(",")?;
+            let size = self.current();
+            let n = integer(size.text, false, size.at)?;
+            self.index += 1;
+            Annotation::Array(elem, n as usize)
+        } else {
+            Annotation::View(elem, head == "edit")
+        };
+        self.expect("]")?;
+        Ok(ty)
+    }
+
+    fn body(&mut self, depth: usize) -> Checked<Block> {
+        self.suite()?;
+        self.block(depth + 1)
+    }
+
+    // An elif is an if nested in the false arm, with no extra source indentation.
+    fn branch(&mut self, depth: usize) -> Checked<Statement> {
+        let cond = self.expr(1, 0)?;
+        let yes = self.body(depth)?;
+        let at = self.current().at;
+        let no = if self.take("elif") {
+            let kind = self.branch(depth + 1)?;
+            Some(Block {
+                statements: vec![Stmt { at, kind }],
+                end: self.current().at,
+            })
+        } else if self.take("else") {
+            Some(self.body(depth)?)
+        } else {
+            None
+        };
+        Ok(Statement::Branch(cond, yes, no))
+    }
+
     fn block(&mut self, depth: usize) -> Checked<Block> {
         if depth > 64 {
-            return Err(self.current().at.error("branch nesting limit exceeded"));
+            return Err(self.current().at.error("block nesting limit exceeded"));
         }
-        let mut bindings = Vec::new();
-        let exit = loop {
+        let mut statements = Vec::new();
+        while self.current().text != DEDENT {
             let at = self.current().at;
-            if self.take("return") {
-                let value = self.expr(1, 0)?;
+            let kind = if self.take("if") {
+                self.branch(depth)?
+            } else if self.take("while") {
+                Statement::While(self.expr(1, 0)?, self.body(depth)?)
+            } else if self.take("for") {
+                let name = self.binding_name()?;
+                self.expect("in")?;
+                let low = self.expr(1, 0)?;
+                self.expect("..")?;
+                let high = self.expr(1, 0)?;
+                Statement::For(name, low, high, self.body(depth)?)
+            } else {
+                let simple = self.simple()?;
                 self.expect(NL)?;
-                break Exit::Return(at, value);
-            }
-            if self.take("if") {
-                let cond = self.expr(1, 0)?;
-                self.suite()?;
-                let yes = self.block(depth + 1)?;
-                self.expect("else")?;
-                self.suite()?;
-                let no = self.block(depth + 1)?;
-                break Exit::Branch(cond, Box::new(yes), Box::new(no));
-            }
-            if self.current().text == DEDENT {
-                return Err(at.error("function must return on every path"));
-            }
-            let name = self.binding_name()?;
-            self.expect(":")?;
-            let ty = self.ty()?;
-            self.expect("=")?;
-            let value = self.expr(1, 0)?;
-            self.expect(NL)?;
-            bindings.push(Binding {
-                at,
-                name,
-                ty,
-                value,
-            });
-        };
+                simple
+            };
+            statements.push(Stmt { at, kind });
+        }
+        let end = self.current().at;
         self.expect(DEDENT)?;
-        Ok(Block { bindings, exit })
+        Ok(Block { statements, end })
+    }
+
+    fn simple(&mut self) -> Checked<Statement> {
+        if self.take("return") {
+            return Ok(Statement::Return(self.expr(1, 0)?));
+        }
+        if self.take("break") {
+            return Ok(Statement::Break);
+        }
+        if self.take("continue") {
+            return Ok(Statement::Continue);
+        }
+        if self.take("pass") {
+            return Ok(Statement::Pass);
+        }
+        let mutable = self.take("var");
+        let declared = mutable || self.take("let");
+        let name = self.binding_name()?;
+        let ty = if self.take(":") {
+            Some(self.annotation()?)
+        } else {
+            None
+        };
+        if declared || ty.is_some() {
+            self.expect("=")?;
+            return Ok(Statement::Bind {
+                name,
+                mutable,
+                ty,
+                value: self.expr(1, 0)?,
+            });
+        }
+        let index = if self.take("[") {
+            let i = self.expr(1, 0)?;
+            self.expect("]")?;
+            Some(i)
+        } else {
+            None
+        };
+        self.expect("=")?;
+        Ok(Statement::Assign(name, index, self.expr(1, 0)?))
     }
 
     fn expr(&mut self, min_prec: u8, depth: usize) -> Checked<Expr> {
@@ -275,6 +355,16 @@ impl<'s> Parser<'s> {
             let e = self.expr(1, depth + 1)?;
             self.expect(")")?;
             return Ok(e);
+        } else if self.take("[") {
+            let mut elements = Vec::new();
+            while self.current().text != "]" {
+                elements.push(self.expr(1, depth + 1)?);
+                if !self.take(",") {
+                    break;
+                }
+            }
+            self.expect("]")?;
+            ExprKind::Array(elements)
         } else if self.take("True") {
             ExprKind::Bool(true)
         } else if self.take("False") {
@@ -299,6 +389,36 @@ impl<'s> Parser<'s> {
                 }
                 self.expect(")")?;
                 ExprKind::Call(name, args)
+            } else if self.take("[") {
+                // Missing half-open endpoints mean zero and the length of
+                // the same named sequence. Neither default re-evaluates it.
+                let start = Box::new(if self.current().text == ":" {
+                    Expr {
+                        at,
+                        kind: ExprKind::Int(0),
+                    }
+                } else {
+                    self.expr(1, depth + 1)?
+                });
+                let item = if self.take(":") {
+                    let end = if self.current().text == "]" {
+                        let source = Expr {
+                            at,
+                            kind: ExprKind::Name(name.clone()),
+                        };
+                        Expr {
+                            at,
+                            kind: ExprKind::Call("len".into(), vec![source]),
+                        }
+                    } else {
+                        self.expr(1, depth + 1)?
+                    };
+                    ExprKind::Slice(name, start, Box::new(end))
+                } else {
+                    ExprKind::Index(name, start)
+                };
+                self.expect("]")?;
+                item
             } else {
                 ExprKind::Name(name)
             }

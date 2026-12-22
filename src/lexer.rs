@@ -7,7 +7,7 @@ pub struct Token<'s> {
     pub at: Pos,
 }
 
-// These sentinel strings cannot occur as single tokens in the scalar grammar.
+// These sentinel strings cannot occur as single tokens in the grammar.
 pub const INDENT: &str = "<indent>";
 pub const DEDENT: &str = "<dedent>";
 pub const END: &str = "<end>";
@@ -16,7 +16,7 @@ pub const NL: &str = "<newline>";
 pub fn lex(source: &str) -> Checked<Vec<Token<'_>>> {
     let mut tokens = Vec::new();
     let mut indent = 0;
-    let mut nesting = 0usize;
+    let mut closers = Vec::new();
     let mut end = Pos { line: 1, column: 1 };
     for (number, raw) in source.split_inclusive('\n').enumerate() {
         let line = raw
@@ -37,7 +37,7 @@ pub fn lex(source: &str) -> Checked<Vec<Token<'_>>> {
         if i == bytes.len() {
             continue;
         }
-        if nesting == 0 {
+        if closers.is_empty() {
             if !i.is_multiple_of(4) || i > indent + 4 {
                 return Err(pos(i).error("indent each suite by four spaces"));
             }
@@ -68,29 +68,31 @@ pub fn lex(source: &str) -> Checked<Vec<Token<'_>>> {
                         i += 1
                     }
                 }
-                b'(' => nesting += 1,
-                b')' => {
-                    nesting = nesting
-                        .checked_sub(1)
-                        .ok_or_else(|| pos(start).error("unmatched ')'"))?
+                b'(' => closers.push(b')'),
+                b'[' => closers.push(b']'),
+                b')' | b']' => {
+                    if closers.pop() != Some(ch) {
+                        return Err(pos(start).error("mismatched closing delimiter"));
+                    }
                 }
+                b'.' if bytes.get(i) == Some(&b'.') => i += 1,
                 b'-' if bytes.get(i) == Some(&b'>') => i += 1,
                 b'!' | b'=' | b'<' | b'>' if bytes.get(i) == Some(&b'=') => i += 1,
                 b':' | b',' | b'+' | b'-' | b'*' | b'=' | b'<' | b'>' => {}
                 b'\t' => return Err(pos(start).error("tabs are not allowed in source")),
-                _ => return Err(pos(start).error("unsupported character in scalar expression")),
+                _ => return Err(pos(start).error("unsupported character in expression")),
             }
             tokens.push(Token {
                 text: &code[start..i],
                 at: pos(start),
             });
         }
-        if nesting == 0 {
+        if closers.is_empty() {
             tokens.push(Token { text: NL, at: end });
         }
     }
-    if nesting != 0 {
-        return Err(end.error("unclosed parenthesis"));
+    if !closers.is_empty() {
+        return Err(end.error("unclosed delimiter"));
     }
     for _ in 0..indent / 4 {
         tokens.push(Token {

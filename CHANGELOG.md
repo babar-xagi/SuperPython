@@ -1,5 +1,12 @@
 # 📝 Changelog
 
+## Rust preview · Arrays and checked control flow
+
+- Added `let` and `var`, assignment, `if/elif/else`, range `for`, `while`, `break`, `continue` and `pass`.
+- Added fixed local arrays, bounds-checked indexing, `len`, shared views and exclusive edits with block-scoped loans.
+- Added interval analysis across branches, loop iterations and array writes. Both native emitters use the same checked instructions.
+- Added [runnable examples and diagnostics](doc/user/arrays-and-loops.md). The Rust compiler now reserves `Array`, `len`, `view`, `edit` and `slice` as binding names. The Python reference remains at P0.
+
 ## Rust P0 milestone
 
 - Added the `spy` CLI with independent Rust tokenization, parsing, range checking and code emission.

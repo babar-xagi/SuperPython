@@ -1,6 +1,6 @@
 # 🦀 Rust compiler guide
 
-The `spy` binary implements the P0 scalar language directly in Rust. It reads a single `.spy` file, checks every definition and emits a freestanding Linux program. The Python preview is retained as a separate executable reference for tests. You can build and run the Rust CLI without Python.
+The `spy` binary implements P0 and the [arrays and control flow preview](../user/arrays-and-loops.md) directly in Rust. It reads a single `.spy` file, checks every definition and emits a freestanding Linux program. The Python preview is retained as a separate executable reference for tests. You can build and run the Rust CLI without Python.
 
 ## Build and use
 
@@ -33,22 +33,65 @@ The cross-build uses `zig cc` with `aarch64-linux-musl`. It requires Zig on PATH
 | Module | Implementation responsibility |
 |---|---|
 | [main.rs](../../src/main.rs) | Parse CLI options and construct human or JSON results. Reject other file extensions before loading source |
-| [lexer.rs](../../src/lexer.rs) | Scan ASCII tokens, physical lines, comments and indentation. Suppress logical newlines inside parentheses |
-| [parser.rs](../../src/parser.rs) | Parse typed function headers, literal contracts and terminating suites. Use precedence climbing for integer expressions |
+| [lexer.rs](../../src/lexer.rs) | Scan ASCII tokens, physical lines, comments and indentation. Suppress logical newlines inside matched parentheses and brackets |
+| [parser.rs](../../src/parser.rs) | Parse typed function headers, literal contracts and nested statement suites. Use precedence climbing for integer expressions |
 | [syntax.rs](../../src/syntax.rs) | Store one-based source positions, operators, typed declarations and syntax nodes |
-| [check.rs](../../src/check.rs) | Collect signatures, propagate closed intervals, check returns and calls, lower statements to value slots and reject recursive cycles |
+| [check.rs](../../src/check.rs) | Collect contracts, define instructions and reject recursive cycles |
+| [check/lower.rs](../../src/check/lower.rs) | Check types, scopes, loans and structural returns. Lower each body once |
+| [check/flow.rs](../../src/check/flow.rs) | Verify reachable arithmetic, bounds, calls and returns over the instruction graph |
 | [emit.rs](../../src/emit.rs) | Render the slot IR, System V x86-64 assembly or freestanding C11 |
 | [build.rs](../../src/build.rs) | Select tools, generate the entry shim, reuse function objects and atomically publish the linked executable |
 
-The compiler forbids unsafe Rust. Its interval checker uses signed 64-bit intermediates because the product of two valid signed 32-bit inputs fits that domain. It checks each operation before its result can become an input to another operation. A comparison such as `x < 2147483647` narrows the true branch only. Inspect [guard.spy](../../examples/guard.spy) and [overflow.spy](../../examples/overflow.spy) to see the difference.
+The compiler forbids unsafe Rust. Its interval checker uses signed 64-bit intermediates because the product of two valid signed 32-bit inputs fits that domain. It checks each operation before its result can become an input to another operation. A comparison such as `x < 2147483647` narrows the true branch and its complement. Inspect [guard.spy](../../examples/guard.spy) and [overflow.spy](../../examples/overflow.spy) to see the difference.
 
 For a call the compiler checks arguments against declared input bounds, then uses only the declared return bounds. A stricter contract can therefore invalidate a client even if the client's instructions would be unchanged. The object cache is consulted only after successful analysis. Each invocation still parses, checks and links. Cache entries depend on emitted content, flags, compilation tool and reported version. Use a private output directory.
 
+## 🔁 Follow a loop through the compiler
+
+Run `./target/release/spy ir examples/window.spy --json`. The same branch targets appear in assembly and C. The following graph shows the first loop after evaluating its two endpoints.
+
+```mermaid
+flowchart TD
+    A[Initialize index and capture limit] --> B{index < limit}
+    B -->|false| F[After loop]
+    B -->|true| C[Body]
+    C -->|break| F
+    C -->|normal or continue| D[Increment index]
+    D --> B
+    C -->|return| E[Function exit]
+```
+
+A `while` loop goes straight to the test on `continue`. Each nested loop supplies its own pair of targets. A conditional arm that ends in a transfer contributes no fallthrough edge. The scope map is cloned when entering a block. Outer mutable bindings keep their slot identity, and declarations inside that block cannot escape.
+
+### Additional JSON IR operations
+
+The [P0 operations](README.md#ir-instruction-reference) retain their original serialization. In the following rows, `base` identifies the backing allocation. Offset, length, index and endpoints are slot numbers.
+
+| Shape | Effect |
+|---|---|
+| `copy dst src` | Initialize a distinct scalar slot |
+| `set dst src` | Replace the value in an existing slot |
+| `jump label` | Transfer unconditionally |
+| `array base [items…]` | Copy the evaluated elements into consecutive local cells |
+| `slice base offset len parentOffset parentLen lo hi` | Prove the range, then compute absolute offset and relative length |
+| `load dst base offset len index` | Read a checked element |
+| `store base offset len index src` | Write a checked element |
+
+A whole-array loan reuses the original descriptor. The lowerer checks access against the backing identity, including loans from subranges. Lengths are immutable. The direct backend addresses cells at decreasing frame offsets, with four bytes per element. C11 uses an automatic `int` array. Both reserve one inaccessible placeholder for a zero-length array. These internal representations define no external ABI for arrays.
+
+### Flow checks
+
+1. Start parameters at their declared contract bounds. Each array cell has its own interval. Scalar reassignment replaces its old interval. A store to one known cell does the same. A store to one of several possible cells joins the incoming value with each candidate's previous interval.
+2. Process pending instruction offsets in ascending order. Join incoming states pointwise. An immediately preceding comparison narrows both operands on the true and false edges. A saved boolean cannot refine an operand after mutation.
+3. Verify `0 <= lo <= hi <= parent length` before constructing a slice. Each later load and store must fit the slice's own length. The backing capacity further limits possible cells when interval analysis loses the correlation between offset and length.
+4. Process the first 128 backward transfers per header directly. Then record an invariant and widen expanding endpoints to type limits until the next state is covered. This budget affects analysis precision. Executables still contain real loops with no iteration cap. A long accumulation can be rejected even when mathematically safe.
+5. Check preconditions at calls and postconditions at reachable returns. Each instruction has a source position. Arguments retain their individual positions. A failed proof stops compilation before object lookup.
+
 ## Compatibility and limits
 
-The Rust parser follows the documented P0 subset rather than all syntax accepted by Python's AST parser. Use four spaces, ASCII names, explicitly typed immutable locals and terminal branches with both arms returning. P0 has up to six parameters, integer literals in decimal, binary or hexadecimal, ordinary integer comparisons and checked `+`, `-`, `*`. The Rust parser limits excessive nesting and expression chains. Reserved names and malformed indentation can yield different diagnostics from the reference.
+Use four spaces and ASCII identifiers. Functions have up to six scalar parameters. Integer literals support decimal, binary and hexadecimal. Excessive nesting and expression chains are rejected. The Python reference covers the original P0 fixtures. Rust adds block-scoped array loans and reserves the built-in names described in the [changelog](../../CHANGELOG.md).
 
-The Rust CLI does not yet implement Edition 1 ownership, arrays, dynamic allocation, general loops, effect checking, LLVM, CUDA, or the planned `spy explain` command. Successful range analysis proves specific bounds and does not establish algorithm correctness.
+The Rust CLI does not yet implement borrowed signatures, general ownership, dynamic allocation, typed errors, effect checking, LLVM, CUDA or `spy explain`. Interval checks establish specific safety properties. They do not prove termination or algorithm correctness.
 
 ## Verify a change
 

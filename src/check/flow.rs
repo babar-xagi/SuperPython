@@ -1,0 +1,264 @@
+//! Forward interval analysis over the same jumps and stores the backends emit.
+//! A proof failure is a source error. There is no bounds-trap fallback.
+use super::*;
+use std::collections::BTreeMap;
+
+type State = Vec<Range>;
+
+impl Range {
+    fn point(kind: Type, n: i64) -> Self {
+        Self {
+            kind,
+            low: n,
+            high: n,
+        }
+    }
+
+    fn join(self, other: Self) -> Self {
+        Self {
+            kind: self.kind,
+            low: self.low.min(other.low),
+            high: self.high.max(other.high),
+        }
+    }
+
+    // At a loop header, push growing endpoints out to the type limits.
+    // Uninitialized temporary slots may have different kinds on incoming
+    // edges. A declaration always overwrites them before use.
+    fn widen(self, next: Self) -> Self {
+        let full = Self::full(self.kind);
+        Self {
+            kind: self.kind,
+            low: if next.low < self.low {
+                full.low
+            } else {
+                self.low
+            },
+            high: if next.high > self.high {
+                full.high
+            } else {
+                self.high
+            },
+        }
+    }
+
+    fn constrain(self, op: Op, rhs: Self, truth: bool) -> Option<Self> {
+        let endpoint = match (op, truth) {
+            (Op::Lt | Op::Le, true) | (Op::Ge | Op::Gt, false) => rhs.high,
+            (Op::Ge | Op::Gt, true) | (Op::Lt | Op::Le, false) => rhs.low,
+            (Op::Eq, true) | (Op::Ne, false) => {
+                let low = self.low.max(rhs.low);
+                let high = self.high.min(rhs.high);
+                return (low <= high).then_some(Self { low, high, ..self });
+            }
+            (Op::Ne, true) | (Op::Eq, false) if rhs.low != rhs.high => return Some(self),
+            _ => rhs.low,
+        };
+        self.restrict(op, endpoint as i32, truth)
+    }
+}
+
+// Only an immediately preceding comparison can refine its operands. A bool
+// saved earlier could describe a value that has since been reassigned.
+fn branch(state: &mut State, prev: &Inst, test: Slot, truth: bool) -> Option<()> {
+    let flag = i64::from(truth);
+    if flag < state[test].low || flag > state[test].high {
+        return None;
+    }
+    state[test] = Range::point(Type::Bool, flag);
+    if let Inst::Binary(dst, op, a, b) = *prev
+        && dst == test
+    {
+        let reverse = match op {
+            Op::Lt => Op::Gt,
+            Op::Le => Op::Ge,
+            Op::Gt => Op::Lt,
+            Op::Ge => Op::Le,
+            _ => op,
+        };
+        let (x, y) = (state[a], state[b]);
+        state[a] = x.constrain(op, y, truth)?;
+        state[b] = y.constrain(reverse, x, truth)?;
+    }
+    Some(())
+}
+
+// The slice constructor establishes offset + length <= capacity for
+// each concrete execution. Independent intervals can lose that correlation.
+fn indices(state: &State, r: Region, i: Slot, at: Pos) -> Checked<std::ops::RangeInclusive<usize>> {
+    let index = state[i];
+    let length = state[r.len];
+    if index.low < 0 || index.high >= length.low {
+        return Err(at.error(format!(
+            "cannot prove index {index} in bounds for length {length}"
+        )));
+    }
+    let offset = state[r.offset];
+    let lo = offset.low + index.low;
+    let hi = (offset.high + index.high).min(r.capacity as i64 - 1);
+    if lo < 0 || lo > hi {
+        return Err(at.error("cannot prove backing array bounds"));
+    }
+    Ok((r.base + lo as usize)..=(r.base + hi as usize))
+}
+
+fn slice(s: &mut State, dst: Region, parent: Region, lo: Slot, hi: Slot, at: Pos) -> Checked<()> {
+    let (start, end, len) = (s[lo], s[hi], s[parent.len]);
+    if start.low < 0
+        || (lo != hi && start.high > end.low)
+        || (hi != parent.len && end.high > len.low)
+    {
+        return Err(at.error(format!(
+            "cannot prove slice bounds 0 <= {start} <= {end} <= {len}"
+        )));
+    }
+    let base = s[parent.offset];
+    s[dst.offset] = Range {
+        kind: Type::I32,
+        low: base.low + start.low,
+        high: (base.high + start.high).min(parent.capacity as i64),
+    };
+    s[dst.len] = if lo == hi {
+        Range::point(Type::I32, 0)
+    } else {
+        Range {
+            kind: Type::I32,
+            low: end.low - start.high,
+            high: end.high - start.low,
+        }
+    };
+    Ok(())
+}
+
+// Visit small loops precisely, without replicating code in the executable.
+// After the precision window, reprocess a header only when its invariant
+// grows. Nested loops share a visit budget per header across outer trips.
+const PRECISE_TRIPS: usize = 128;
+#[derive(Default)]
+struct Header {
+    visits: usize,
+    invariant: Option<State>,
+}
+impl Header {
+    fn revisit(&mut self, s: &mut State) -> bool {
+        self.visits += 1;
+        if self.visits <= PRECISE_TRIPS {
+            return true;
+        }
+        let Some(old) = &mut self.invariant else {
+            self.invariant = Some(s.clone());
+            return true;
+        };
+        let mut changed = false;
+        for (before, now) in old.iter_mut().zip(s) {
+            let wider = before.widen(*now);
+            changed |= wider != *before;
+            *now = wider;
+            *before = wider;
+        }
+        changed
+    }
+}
+
+fn enqueue(queue: &mut BTreeMap<usize, State>, pc: usize, s: State) {
+    if let Some(existing) = queue.get_mut(&pc) {
+        for (a, b) in existing.iter_mut().zip(s) {
+            *a = a.join(b);
+        }
+    } else {
+        queue.insert(pc, s);
+    }
+}
+
+pub(super) fn verify(
+    unit: &Unit,
+    positions: &[Pos],
+    signatures: &HashMap<String, Signature>,
+) -> Checked<()> {
+    use Inst::*;
+    let sig = &signatures[&unit.name];
+    let mut labels = HashMap::new();
+    for (pc, inst) in unit.code.iter().enumerate() {
+        if let Label(id) = inst {
+            labels.insert(*id, pc);
+        }
+    }
+    let mut headers = HashMap::<usize, Header>::new();
+    let mut queue = BTreeMap::from([(0, vec![Range::full(Type::I32); unit.slots])]);
+    // Process in instruction order so both arms normally meet at the join
+    // before its successor is checked. Only back edges require widening.
+    while let Some((pc, mut s)) = queue.pop_first() {
+        let at = positions[pc];
+        match &unit.code[pc] {
+            Arg(dst, i) => s[*dst] = sig.params[*i].1,
+            Const(dst, x, kind) => s[*dst] = Range::point(*kind, (*x).into()),
+            Copy(d, v) | Set(d, v) => s[*d] = s[*v],
+            Binary(d, op, a, b) => s[*d] = s[*a].binary(*op, s[*b], at)?,
+            Array(base, items) => {
+                for (i, v) in items.iter().enumerate() {
+                    s[*base + i] = s[*v];
+                }
+            }
+            Slice(dst, parent, lo, hi) => slice(&mut s, *dst, *parent, *lo, *hi, at)?,
+            Load(d, r, i) => {
+                let cells = indices(&s, *r, *i, at)?;
+                s[*d] = s[cells]
+                    .iter()
+                    .copied()
+                    .reduce(Range::join)
+                    .expect("nonempty proven range");
+            }
+            Store(r, i, v) => {
+                let cells = indices(&s, *r, *i, at)?;
+                let value = s[*v];
+                if cells.start() == cells.end() {
+                    s[*cells.start()] = value;
+                } else {
+                    // Every candidate cell could retain its old value.
+                    for cell in &mut s[cells] {
+                        *cell = cell.join(value);
+                    }
+                }
+            }
+            Call(d, name, args, sites) => {
+                let callee = &signatures[name];
+                for ((slot, pos), (param, expected)) in args.iter().zip(sites).zip(&callee.params) {
+                    let actual = s[*slot];
+                    if !actual.fits(*expected) {
+                        return Err(
+                            pos.error(format!("{name}.{param} requires {expected}, got {actual}"))
+                        );
+                    }
+                }
+                s[*d] = callee.result;
+            }
+            Ret(slot) => {
+                let actual = s[*slot];
+                if !actual.fits(sig.result) {
+                    return Err(at.error(format!("return requires {}, got {actual}", sig.result)));
+                }
+                continue;
+            }
+            Jz(test, id) => {
+                let prev = &unit.code[pc - 1];
+                let mut no = s.clone();
+                if branch(&mut no, prev, *test, false).is_some() {
+                    enqueue(&mut queue, labels[id], no);
+                }
+                if branch(&mut s, prev, *test, true).is_none() {
+                    continue;
+                }
+            }
+            Jump(id) => {
+                let dest = labels[id];
+                if dest > pc || headers.entry(dest).or_default().revisit(&mut s) {
+                    enqueue(&mut queue, dest, s);
+                }
+                continue;
+            }
+            Label(_) => {}
+        }
+        enqueue(&mut queue, pc + 1, s);
+    }
+    Ok(())
+}

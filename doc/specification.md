@@ -1,8 +1,8 @@
 # SPython language specification and compiler architecture
 
-**Edition 1 · Design baseline 1.0 · Source extension `.spy` · Planned compiler `spy`**
+**Edition 1 · Design baseline 1.0 · Source extension `.spy` · Compiler `spy`**
 
-This is the language contract for the Rust compiler. It fixes the language rules, the order in which to implement them and the evidence required to claim support. The [Rust compiler](developer/rust-compiler.md) and Python reference implement **P0 only**. Later profiles and commands remain design targets.
+This is the language contract for the Rust compiler. It fixes the language rules, the order in which to implement them and the evidence required to claim support. The Python reference implements P0. The [Rust compiler](developer/rust-compiler.md) also supports [checked control flow and local arrays](user/arrays-and-loops.md). Full Core and later profiles remain design targets.
 
 > **SPython ka bunyadi usool** — Developer code aur function ki signature dekh kar samajh sake ke memory kahan se aayegi, uska owner kaun hoga, execution kahan branch karegi aur kya fail ho sakta hai. Compiler har safety claim ka saboot ya uski had dikhaye. Kisi cheez ko sirf is liye verified na kahein ke program compile ho gaya.
 >
@@ -39,6 +39,7 @@ SPython is a statically typed general-purpose language for native applications, 
 | Profile | Required capabilities | State in this workspace |
 |---|---|---|
 | **P0 · Preview** | Single file, signed 32-bit arithmetic, booleans, typed locals, calls, terminal branches, literal range contracts | Implemented subset. See [frontend.py](../compiler/frontend.py) and [tests](../tests/test_compiler.py) |
+| **Rust preview beyond P0** | Mutable locals, branches, range and while loops, fixed arrays and lexical slices | [Native tests](../tests/native.rs). Uses `i32` indices and proof-required slicing pending `usize` and `Result` |
 | **Core** | Full host grammar below, static typing, aggregates, loops, results, moves, loans, effects, explicit allocation and modules | Edition 1 target |
 | **System** | Core plus explicit C boundaries and trusted memory primitives | Optional target profile |
 | **Tasks** | Scoped concurrency with an externally supplied execution budget | Optional library and compiler profile |
@@ -369,6 +370,8 @@ An unconstrained T must be handled as potentially linear. Size recursion through
 An expression such as `(x + 1) - 1` must establish safety for the intermediate addition. Rewriting away a potentially invalid operation before checking would change the language. Named wrapping arithmetic uses the value modulo 2 to the power of the operand width and reinterprets signed results in two's complement. Saturating arithmetic clamps to the representable endpoints.
 
 ### Arrays, slices and strings
+
+> **Implementation note.** The following rules target Edition 1. The current Rust subset uses nonnegative `i32` indices, `i32` lengths and local `i32` or `bool` elements. Slices require proven bounds. Preview syntax also allows `a[lo:hi]`, `view(a, lo, hi)` and `edit(a, lo, hi)`. A loan lasts until its declaring block ends. See [preview semantics](user/arrays-and-loops.md).
 
 - `len(s)` returns a `usize`. Array lengths are known constants. Length means elements for arrays and views, bytes for strings. Indices must be `usize`. Negative, one-past-end and unchecked dynamic indices are invalid. An ordinary `a[i]` requires proof of `i < len(a)`.
 - When the condition is unknown use `get(view(a), i)` returning `Option[T]` for Copy elements. `slice(v, start, end)` returns `Result[view[T], Bounds]`. Valid ranges satisfy `start <= end <= len(v)`. An empty slice at the end is valid. Reversed bounds produce an error.
@@ -836,7 +839,7 @@ For quick builds use at least 30 timed runs after documented warm-ups. Report me
 | `spy test` | Build and run explicitly selected project tests on a compatible execution target |
 | `spy fmt --check main.spy` | Report formatting differences without editing the source |
 
-The Rust P0 CLI supports check, build, ir, asm and c. Other commands and extended flags in this table remain planned. To inspect today's preview use `python3 spc.py ir examples/answer.spy --json` or the commands in the [README](../README.md). A check command must not install dependencies, invoke project code or launch the application.
+The Rust CLI supports check, build, ir, asm and c. Other commands and extended flags in this table remain planned. To inspect today's preview use `python3 spc.py ir examples/answer.spy --json` or the commands in the [README](../README.md). A check command must not install dependencies, invoke project code or launch the application.
 
 ### Explaining a successful check
 
