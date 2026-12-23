@@ -1,0 +1,14 @@
+# The arena borrows caller-provided storage. No OS mapping is needed.
+def main() -> i32 effects(alloc, free):
+    var storage = [7, 7, 7, 7]
+    let pool = arena(edit(storage))
+    match buffer_zeroed(pool, 2):
+        case ok(chunk):
+            var data = move chunk
+            data[0] = 42
+            release(move data)
+            release(move pool)
+            return storage[0]
+        case err(_):
+            release(move pool)
+            return 1

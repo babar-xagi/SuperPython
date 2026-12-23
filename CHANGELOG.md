@@ -1,5 +1,11 @@
 # 📝 Changelog
 
+## Rust milestone 5 · Regions and effects
+
+- Added local arenas backed by moved buffers or borrowed arrays, checked custom placement, explicit reset and generation checks on both native backends.
+- Added `pub def` with mandatory effect bounds and private effect inference, including deferred calls. The Rust compiler reserves `Arena` as a type and the new allocator operations as function names.
+- Added `spy explain` with source evidence, `--function` and JSON, plus `--deny-alloc` for entry-point checks. See the [user guide](doc/user/regions-and-effects.md), [implementation](doc/developer/regions-and-effects.md) and [tests](tests/native/regions.rs). The Python reference remains at P0.
+
 ## Rust preview · Ownership and cleanup
 
 - Added linear `Buffer[i32]` owners, `move`, explicit `release`, `system_allocator` and fallible `buffer_zeroed`. Direct x86-64 and optimized C11 builds share Linux allocation helpers.

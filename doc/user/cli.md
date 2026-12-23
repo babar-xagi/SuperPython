@@ -1,6 +1,6 @@
 # 🧰 Command reference
 
-Run `cargo build --release --locked`, then invoke `./target/release/spy COMMAND FILE.spy` from the root. The Python reference accepts `python3 spc.py COMMAND FILE.spy`. Both support the P0 commands below. Future commands such as `verify` and `explain` remain design targets.
+Run `cargo build --release --locked`, then invoke `./target/release/spy COMMAND FILE.spy` from the root. The Python reference accepts `python3 spc.py COMMAND FILE.spy`. Both support the P0 commands in the table. The Rust compiler also supports `explain`. The `verify` command remains planned.
 
 | Command | Result |
 |---|---|
@@ -8,6 +8,7 @@ Run `cargo build --release --locked`, then invoke `./target/release/spy COMMAND 
 | `ir` | Show the ordered instructions for each function |
 | `asm` | Show individual x86-64 assembly units |
 | `c` | Show individual C11 units |
+| `explain` (Rust) | Report effects, memory, control flow and cleanup evidence without execution |
 | `build` | Compile and link a static Linux executable |
 
 ```bash
@@ -16,6 +17,15 @@ Run `cargo build --release --locked`, then invoke `./target/release/spy COMMAND 
 ./target/release/spy asm examples/answer.spy
 ./target/release/spy c examples/answer.spy
 ```
+
+## 🔎 Rust inspection and allocation policy
+
+```bash
+./target/release/spy explain examples/arena.spy --function work --json
+./target/release/spy check examples/answer.spy --deny-alloc
+```
+
+`--function NAME` limits the report to one definition after checking the entire file. `--deny-alloc` rejects a required `alloc` effect in `main`, including calls, conservative callee contracts, deferred cleanup and suballocations. See [regions and effects](regions-and-effects.md).
 
 Inspection output includes function headings and omits the Linux entry shim. Use `build` for a runnable file.
 
@@ -33,13 +43,13 @@ Inspection output includes function headings and omits the Linux entry shim. Use
 | `x86_64` | `opt` | GCC at -O2 and GNU ld | `build/x86_64/opt/program` |
 | `aarch64` | `opt` | Zig CC | `build/aarch64/opt/program` |
 
-Target and backend options apply to `build`. To inspect the cross-build use `file build/aarch64/opt/program`. Run it only with compatible ARM64 hardware or an emulator.
+Target and backend options control `build`. Rust `explain --json` records the selected target and backend without invoking the toolchain. To inspect the cross-build use `file build/aarch64/opt/program`. Run it only with compatible ARM64 hardware or an emulator.
 
 A new successful link replaces the program at the same path. Give different projects separate `--out-dir` values. A failed build may leave a previous binary on disk. Check build success before launching anything.
 
 ## JSON and errors
 
-`--json` emits a single JSON result on stdout after argument parsing. Successful results contain `ok` and `functions`. Inspections add `units`. Builds add `binary`, `compiled` and `reused`. The entry shim counts as one object. The frontend still checks every function and the linker still runs on a cache hit.
+`--json` emits a single JSON result on stdout after argument parsing. Successful results contain `ok` and `functions`. The `ir`, `asm` and `c` commands add `units`. Rust `explain` returns a source revision and per-function effects and evidence. Builds add `binary`, `compiled` and `reused`. The entry shim counts as one object. The frontend still checks every function and the linker still runs on a cache hit.
 
 | Exit | Meaning |
 |---|---|

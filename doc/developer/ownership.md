@@ -45,10 +45,12 @@ Inspect `spy ir examples/ownership.spy --json`. Place IDs and value slots are se
 | `describe`, `invalidate` | Construct a descriptor or forget element facts after an edit |
 | `release` | Invoke the memory release helper |
 
+See [regions and effects](regions-and-effects.md) for child descriptors, borrowed backing storage and arena cleanup.
+
 ## Native layout and allocation
 
 [Both emitters](../../src/emit.rs) use a pointer and signed 32-bit element count per descriptor. The direct path uses two register words for each descriptor and returns it in RAX and EDX. C11 uses a structure with the target ABI. A zero offset preserves a null empty-buffer pointer without C pointer arithmetic. Stack array element zero occupies the lowest address and the stride is four bytes. Any slice offset is applied once when preparing an argument.
 
-The [build driver](../../src/build.rs) links the [x86-64](../../src/runtime/x86_64.s) or [AArch64](../../src/runtime/aarch64.s) helpers when the program allocates or releases buffers. A positive count within the configured limit is widened to 64 bits before multiplication by four. One private anonymous Linux mapping supplies zeroed, readable and writable pages. The OS may round storage to pages. A negative count or limit, excess count or failed mapping produces `AllocError`. Empty requests bypass mapping. Release uses the original descriptor and skips the syscall for an empty buffer. The current release primitive assumes a valid compiler-produced mapping and has no recoverable OS error channel.
+The [build driver](../../src/build.rs) links the [x86-64](../../src/runtime/x86_64.s) or [AArch64](../../src/runtime/aarch64.s) helpers when the program allocates or releases system buffers. A positive count within the configured limit is widened to 64 bits before multiplication by four. One private anonymous Linux mapping supplies zeroed, readable and writable pages. The OS may round storage to pages. A negative count or limit, excess count or failed mapping produces `AllocError`. Empty requests bypass mapping. Release uses the original descriptor and skips the syscall for an empty buffer. The current release primitive assumes a valid compiler-produced mapping and has no recoverable OS error channel.
 
 [Native tests](../../tests/native/memory.rs) cover use after transfer, missing cleanup, branch merges, borrow escapes, early propagation, limit failure, zero-length buffers, register passing, returned views, final argument values and reverse cleanup order. Run `cargo test --locked memory::` for this group.

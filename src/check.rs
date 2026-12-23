@@ -1,4 +1,5 @@
 //! Check all function bodies against their declared contracts, then expose verified IR.
+pub mod effects;
 mod flow;
 mod handling;
 mod lower;
@@ -165,6 +166,22 @@ pub struct Region {
 }
 #[derive(Debug)]
 pub enum Inst {
+    Arena {
+        borrowed: bool,
+        id: usize,
+        base: Slot,
+        cursor: Slot,
+        policy: Option<String>,
+    },
+    Bump {
+        dst: Slot,
+        base: Slot,
+        cursor: Slot,
+        start: Slot,
+        count: Slot,
+    },
+    Reset(usize, Slot),
+    Retire(Slot),
     Life(Event),
     Describe(Slot, Region),
     Allocator(Slot, Slot),
@@ -192,6 +209,14 @@ pub enum Inst {
 }
 
 pub struct Unit {
+    pub regions: HashMap<Slot, usize>,
+    pub positions: Vec<Pos>,
+    pub cleanup_sites: HashSet<usize>,
+    pub at: Pos,
+    pub public: bool,
+    pub declared: Option<Effects>,
+    pub observed: Effects,
+    pub required: Effects,
     pub memory: HashMap<Slot, Type>,
     pub places: Vec<Place>,
     pub loop_bounds: HashMap<Slot, Slot>,
@@ -222,18 +247,21 @@ pub fn analyze(functions: &[Function]) -> Checked<Vec<Unit>> {
     }
     let mut units = Vec::new();
     for f in functions {
-        let (unit, positions) = lower::function(f, &signatures)?;
+        let (mut unit, positions) = lower::function(f, &signatures)?;
         ownership::verify(&unit, &positions)?;
         handling::verify(&unit, &positions)?;
         flow::verify(&unit, &positions, &signatures)?;
+        unit.positions = positions;
         units.push(unit);
     }
-    reject_cycles(functions, &units)?;
+    let order = reject_cycles(functions, &units)?;
+    effects::verify(&mut units, order)?;
     Ok(units)
 }
 
 // Iterative DFS keeps long forward-call chains off the compiler's call stack.
-fn reject_cycles(functions: &[Function], units: &[Unit]) -> Checked<()> {
+fn reject_cycles(functions: &[Function], units: &[Unit]) -> Checked<Vec<usize>> {
+    let mut order = Vec::new();
     let ids: HashMap<_, _> = units
         .iter()
         .enumerate()
@@ -247,6 +275,7 @@ fn reject_cycles(functions: &[Function], units: &[Unit]) -> Checked<()> {
             if leaving {
                 active.remove(&index);
                 done.insert(index);
+                order.push(index);
             } else if !done.contains(&index) {
                 if !active.insert(index) {
                     return Err(functions[index]
@@ -262,5 +291,5 @@ fn reject_cycles(functions: &[Function], units: &[Unit]) -> Checked<()> {
             }
         }
     }
-    Ok(())
+    Ok(order)
 }

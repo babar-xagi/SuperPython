@@ -7,6 +7,10 @@ Run commands from the repository root. Successful programs return their answer i
 | [answer.spy](answer.spy) | Input and output ranges across functions | Returns 42 |
 | [choose.spy](choose.spy) | Boolean arguments and a branch | Returns 7 |
 | [guard.spy](guard.spy) | Narrowing the input range before addition | Returns 42 |
+| [arena.spy](arena.spy) | Rust · reset, reuse and zeroing | Returns 42 |
+| [inline_arena.spy](inline_arena.spy) | Rust · borrow a local array for a region | Returns 42 |
+| [custom.spy](custom.spy) | Rust · placement callback and public effect contract | Returns 42 |
+| [hidden.spy](hidden.spy) | Rust · helper allocates inside an empty effect bound | Compiler rejects line 8 |
 | [ownership.spy](ownership.spy) | Rust · explicit allocation and deferred release on both exits | Returns 42 |
 | [borrow.spy](borrow.spy) | Rust · inferred return origin and edit after last read | Returns 42 |
 | [moved.spy](moved.spy) | Rust · read through the old buffer binding after transfer | Compiler rejects line 8 |
@@ -27,4 +31,4 @@ echo "$status"  # 7
 
 Compare `python3 spc.py check examples/overflow.spy` with `python3 spc.py check examples/guard.spy`. The former is an intentionally failing fixture. Its line numbers and byte offsets are referenced by the [specification](../doc/specification.md).
 
-[Ownership walkthrough](../doc/user/ownership.md) · [Typed errors walkthrough](../doc/user/typed-errors.md) · [Arrays and loops walkthrough](../doc/user/arrays-and-loops.md) · [User guide](../doc/user/README.md)
+[Regions and effects](../doc/user/regions-and-effects.md) · [Ownership walkthrough](../doc/user/ownership.md) · [Typed errors walkthrough](../doc/user/typed-errors.md) · [Arrays and loops walkthrough](../doc/user/arrays-and-loops.md) · [User guide](../doc/user/README.md)

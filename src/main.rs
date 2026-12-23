@@ -2,6 +2,7 @@
 mod build;
 mod check;
 mod emit;
+mod explain;
 mod lexer;
 mod parser;
 mod syntax;
@@ -13,7 +14,7 @@ use std::{fs, path::PathBuf, process::ExitCode};
 #[derive(Parser)]
 #[command(name = "spy", version, about = "Compile and inspect SPython programs")]
 struct Cli {
-    #[arg(value_parser=["check","ir","asm","c","build"])]
+    #[arg(value_parser=["check","ir","asm","c","build","explain"])]
     command: String,
     #[arg(value_name = "FILE.spy")]
     source: PathBuf,
@@ -23,6 +24,12 @@ struct Cli {
     target: String,
     #[arg(long, default_value = "build")]
     out_dir: PathBuf,
+    /// Restrict explain to a single checked definition.
+    #[arg(long)]
+    function: Option<String>,
+    /// Refuse programs whose entry point requires allocation.
+    #[arg(long)]
+    deny_alloc: bool,
     /// Print one machine-readable report on stdout.
     #[arg(long)]
     json: bool,
@@ -38,6 +45,22 @@ fn compile(cli: &Cli) -> Result<Value, Value> {
     let source = fs::read_to_string(&cli.source).map_err(|e| failure(e.to_string()))?;
     let units=parser::parse(&source).and_then(|functions|check::analyze(&functions)).map_err(|d|
         json!({"ok":false,"source":cli.source,"line":d.at.line,"column":d.at.column,"message":d.message}))?;
+    if cli.function.is_some() && cli.command != "explain" {
+        return Err(failure("--function applies to explain".into()));
+    }
+    if cli.deny_alloc
+        && units
+            .iter()
+            .any(|u| u.name == "main" && u.required.contains("alloc"))
+    {
+        return Err(failure(format!(
+            "--deny-alloc: {}",
+            check::effects::allocation_path(&check::effects::index(&units), "main").join(" -> ")
+        )));
+    }
+    if cli.command == "explain" {
+        return explain::report(&units, cli, &source).map_err(failure);
+    }
     let names: Vec<_> = units.iter().map(|u| &u.name).collect();
     let mut report = json!({"ok":true,"functions":names});
     match cli.command.as_str() {
@@ -76,6 +99,8 @@ fn main() -> ExitCode {
             location.push_str(&format!(":{}:{}", report["line"], report["column"]));
         }
         eprintln!("{location}: {}", report["message"].as_str().unwrap());
+    } else if cli.command == "explain" {
+        explain::print(&report);
     } else if let Some(binary) = report["binary"].as_str() {
         println!(
             "Built {binary}\nObjects compiled: {}   Reused: {}",

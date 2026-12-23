@@ -1,0 +1,25 @@
+# Keep one element unused at the front. Reject large requests.
+def place(used: i32, capacity: i32, count: i32) -> i32 effects():
+    if count > 3:
+        return -1
+    if used == 0:
+        return 1
+    return used
+
+pub def work(a: Allocator) -> Result[i32, Error] effects(alloc, free):
+    let storage = try buffer_zeroed(a, 8)
+    let pool = custom_allocator(move storage, place)
+    defer release(move pool)
+    var part = try buffer_zeroed(pool, 3)
+    defer release(move part)
+    part[2] = 42
+    if arena_used(pool) == 4:
+        return ok(part[2])
+    return ok(0)
+
+def main() -> i32:
+    match work(system_allocator()):
+        case ok(n):
+            return n
+        case err(_):
+            return 1

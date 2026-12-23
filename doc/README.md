@@ -3,6 +3,7 @@
 | I want to… | Start here |
 |---|---|
 | Build my first `.spy` file | [User guide](user/README.md) |
+| Trace allocation and cleanup | [Regions and effects](user/regions-and-effects.md) · [Implementation](developer/regions-and-effects.md) |
 | Inspect the compiler output | [Command reference](user/cli.md) |
 | Understand arithmetic and contracts | [Walk through the examples](../examples/README.md) |
 | Build the Rust compiler | [Rust walkthrough](developer/rust-compiler.md) |
@@ -12,4 +13,4 @@
 | Measure compiler latency | [Benchmark method](../benchmarks/README.md) |
 | Check upcoming work | [Roadmap](../ROADMAP.md) |
 
-The compiler preview implements profile P0. The specification separately defines the future Core, System, Tasks, Device and Proof profiles.
+Both compilers implement P0. The Rust preview adds the features linked above. The specification separately defines the future Core, System, Tasks, Device and Proof profiles.

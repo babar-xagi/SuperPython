@@ -1,0 +1,12 @@
+# The helper allocates. The caller promised an empty effect set.
+def helper(a: Allocator) -> Result[i32, AllocError]:
+    let b = try buffer_zeroed(a, 2)
+    defer release(move b)
+    return ok(len(b))
+
+def main() -> i32 effects():
+    match helper(system_allocator()):
+        case ok(n):
+            return n
+        case err(_):
+            return 0

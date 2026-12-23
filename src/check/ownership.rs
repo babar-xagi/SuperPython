@@ -15,6 +15,7 @@ pub enum Event {
 }
 
 pub struct Place {
+    pub arena: Option<usize>,
     pub at: Pos,
     pub root: usize,
     pub parent: Option<usize>,
@@ -131,6 +132,18 @@ fn owners(u: &Unit, at: &[Pos], succ: &[Vec<usize>]) -> Checked<()> {
     };
     while let Some(pc) = queue.pop_front() {
         let mut state = incoming[pc].clone();
+        // Reset starts a new generation. No path may carry a child owner
+        // into it. The loan pass already forbids a child outliving its owner.
+        if let Inst::Reset(pool, _) | Inst::Life(Move(pool) | Finish(pool)) = u.code[pc]
+            && let Some(&child) = ids
+                .iter()
+                .find(|&&id| u.places[id].arena == Some(pool) && state[index[&id]] != DEAD)
+        {
+            return Err(at[pc].error(format!(
+                "cannot reset or release arena with a live region owner from line {}",
+                u.places[child].at.line
+            )));
+        }
         if let Inst::Life(event) = u.code[pc] {
             let id = match event {
                 Open(x) | Read(x) | Write(x) | Move(x) | Lock(x) | Finish(x) => x,

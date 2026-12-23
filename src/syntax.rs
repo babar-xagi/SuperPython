@@ -215,6 +215,7 @@ pub struct Contract {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Annotation {
+    Arena,
     Scalar(Type),
     Array(Type, usize),
     View(Type, bool),
@@ -253,6 +254,8 @@ pub enum Statement {
     Pass,
 }
 pub struct Function {
+    pub effects: Option<Effects>,
+    pub public: bool,
     pub at: Pos,
     pub name: String,
     pub params: Vec<(String, Type)>,
@@ -260,3 +263,5 @@ pub struct Function {
     pub contracts: Vec<Contract>,
     pub body: Block,
 }
+
+pub type Effects = std::collections::BTreeSet<String>;

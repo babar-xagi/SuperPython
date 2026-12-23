@@ -1,6 +1,7 @@
 //! Lower well-typed statements once. The flow pass checks all reachable
 //! executions of these instructions, including later trips around a loop.
 use super::*;
+mod arena;
 mod memory;
 mod references;
 mod tagged;
@@ -30,6 +31,7 @@ struct Sequence {
 
 #[derive(Clone, Copy)]
 enum Local {
+    Arena(arena::Pool),
     Ref {
         id: usize,
         value: Scalar,
@@ -65,6 +67,14 @@ pub(super) fn function(
     let mut lower = Lower {
         signatures,
         unit: Unit {
+            cleanup_sites: HashSet::new(),
+            regions: HashMap::new(),
+            positions: Vec::new(),
+            at: f.at,
+            public: f.public,
+            declared: f.effects.clone(),
+            observed: Effects::new(),
+            required: Effects::new(),
             memory: HashMap::new(),
             places: Vec::new(),
             loop_bounds: HashMap::new(),
@@ -128,6 +138,9 @@ fn named(e: &Expr) -> Checked<&str> {
 
 impl Lower<'_> {
     fn push(&mut self, at: Pos, inst: Inst) {
+        if self.cleaning {
+            self.unit.cleanup_sites.insert(self.unit.code.len());
+        }
         self.positions.push(at);
         self.unit.code.push(inst);
     }
@@ -251,6 +264,9 @@ impl Lower<'_> {
                 if let Some(op) = Math::named(name) {
                     return self.checked_math(at, op, args, env);
                 }
+                if matches!(name.as_str(), "arena_used" | "arena_capacity") {
+                    return self.inspect_arena(at, name, args, env);
+                }
                 if name == "unit" && args.is_empty() {
                     return Ok(self.constant(at, Type::Unit, 0));
                 }
@@ -353,6 +369,14 @@ impl Lower<'_> {
         e: &Expr,
         at: Pos,
     ) -> Checked<Local> {
+        if let ExprKind::Call(name, args) = &e.kind
+            && matches!(name.as_str(), "arena" | "custom_allocator")
+        {
+            if mutable || ty.is_some_and(|t| t != Annotation::Arena) {
+                return Err(at.error("use let with an Arena binding"));
+            }
+            return self.create_arena(at, name, args, env);
+        }
         if let Some(r) = self.reference(e, env, mutable, ty)? {
             return Ok(r);
         }

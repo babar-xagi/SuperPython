@@ -107,6 +107,6 @@ A `unit` function may fall through or use a bare `return`. Deferred arguments co
 
 The current allocator targets 64-bit Linux. The host can overcommit memory, so a successful request cannot guarantee every later page fault will succeed. Buffers hold `i32` elements and have fixed length. Use [`get`](typed-errors.md) for uncertain reads. Direct indexing still needs a proof.
 
-Scalar references stay local. Function signatures can use `view[T]`, `edit[T]` and `Buffer[i32]`, with a six-register-word limit. Each sequence takes two words. Shared view returns support one inferred origin. Multiple declared origins, returning edits, owner reassignment, custom allocator implementations, arenas and effect declarations remain planned.
+Scalar references stay local. Function signatures can use `view[T]`, `edit[T]` and `Buffer[i32]`, with a six-register-word limit. Each sequence takes two words. Shared view returns support one inferred origin. See [regions and effects](regions-and-effects.md) for arenas, custom placement and effect declarations. Multiple declared origins, returning edits and owner reassignment remain planned.
 
 [User guide](README.md) · [Compiler design](../developer/ownership.md) · [Tests](../../tests/native/memory.rs)

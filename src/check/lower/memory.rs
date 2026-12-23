@@ -24,6 +24,7 @@ impl Lower<'_> {
         let id = self.unit.places.len();
         let root = parent.map_or(id, |p| self.unit.places[p].root);
         self.unit.places.push(Place {
+            arena: None,
             root,
             parent,
             exclusive,
@@ -46,7 +47,7 @@ impl Lower<'_> {
         );
     }
 
-    fn consume(&mut self, s: Sequence, at: Pos) -> Checked<()> {
+    pub(super) fn consume(&mut self, s: Sequence, at: Pos) -> Checked<()> {
         if !self.unit.places[s.id].owner {
             return Err(at.error("move requires a Buffer owner"));
         }
@@ -87,6 +88,7 @@ impl Lower<'_> {
             v.declared.kind == Type::Buffer,
             input,
         );
+        self.unit.places[id].arena = self.unit.regions.get(&v.slot).copied();
         let offset = self.constant(at, Type::I32, 0).slot;
         Ok(Sequence {
             id,
@@ -122,6 +124,12 @@ impl Lower<'_> {
         let [allocator, n] = args else {
             return Err(at.error("buffer_zeroed requires an allocator and count"));
         };
+        if let ExprKind::Name(name) = &allocator.kind
+            && let Some(Local::Arena(pool)) = env.get(name)
+        {
+            let count = self.integer(n, env)?;
+            return Ok(self.bump(at, *pool, count));
+        }
         let alloc = self.expr(allocator, env)?;
         if alloc.declared.kind != Type::Allocator {
             return Err(allocator.at.error("explicit Allocator required"));
@@ -227,6 +235,7 @@ impl Lower<'_> {
                 let mut s = sequence(env, name, false, at)?;
                 self.consume(s, at)?;
                 s.id = self.place(at, None, false, true, false);
+                self.unit.places[s.id].arena = self.unit.regions.get(&s.region.base).copied();
                 Ok(s)
             }
             ExprKind::Name(name) => {
@@ -261,6 +270,11 @@ impl Lower<'_> {
 
     fn describe(&mut self, at: Pos, seq: Sequence, ty: Type) -> Checked<Scalar> {
         match ty {
+            Type::Buffer if self.unit.regions.contains_key(&seq.region.base) => {
+                return Err(at.error(
+                    "region owner cannot escape to a function or return value, pass a view or edit",
+                ));
+            }
             Type::Buffer if self.unit.places[seq.id].owner => {}
             Type::View(t, edit)
                 if seq.elem == t.ty()
@@ -410,7 +424,8 @@ impl Lower<'_> {
             return Err(e.at.error("expected direct unit call"));
         };
         if defer {
-            if name != "write"
+            if name != "reset"
+                && name != "write"
                 && name != "release"
                 && !self
                     .signatures
@@ -422,7 +437,10 @@ impl Lower<'_> {
             for a in args {
                 match &a.kind {
                     ExprKind::Move(n) => {
-                        let s = sequence(env, n, false, a.at)?;
+                        let s = match env.get(n) {
+                            Some(Local::Arena(pool)) if name == "release" => pool.owner,
+                            _ => sequence(env, n, false, a.at)?,
+                        };
                         if !self.unit.places[s.id].owner {
                             return Err(a.at.error("only Buffer can be deferred by move"));
                         }
@@ -437,6 +455,8 @@ impl Lower<'_> {
                 }
             }
             self.cleanups.push((e.clone(), env.clone()));
+        } else if name == "reset" {
+            self.reset(e.at, args, env)?;
         } else if name == "write" {
             self.write(e.at, args, env)?;
         } else if name == "release" {
@@ -449,9 +469,25 @@ impl Lower<'_> {
             else {
                 return Err(e.at.error("release requires move owner"));
             };
-            let s = sequence(env, n, false, e.at)?;
+            let s = match env.get(n) {
+                Some(Local::Arena(pool)) => pool.owner,
+                _ => sequence(env, n, false, e.at)?,
+            };
             self.consume(s, e.at)?;
-            self.push(e.at, Inst::Release(s.region.base));
+            if let Some(Local::Arena(pool)) = env.get(n)
+                && let Some(loan) = pool.loan
+            {
+                self.push(e.at, Inst::Life(Event::Write(loan)));
+                self.push(e.at, Inst::Retire(s.region.base));
+                return Ok(());
+            }
+            // Only the arena owns the mapping. A child release ends its
+            // lifetime without unmapping storage belonging to its siblings.
+            if self.unit.regions.contains_key(&s.region.base) {
+                self.push(e.at, Inst::Retire(s.region.base));
+            } else {
+                self.push(e.at, Inst::Release(s.region.base));
+            }
         } else {
             let v = self.expr(e, env)?;
             if v.declared.kind != Type::Unit {

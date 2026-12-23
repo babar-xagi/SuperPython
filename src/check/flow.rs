@@ -208,7 +208,8 @@ pub(super) fn verify(
                     };
                 }
             }
-            Life(_) | Release(_) => {}
+            Life(_) | Release(_) | Retire(_) => {}
+            Arena { cursor, .. } | Reset(_, cursor) => s[*cursor] = Range::point(Type::I32, 0),
             Allocator(d, limit) => {
                 s[*d] = Range {
                     kind: Type::Allocator,
@@ -219,7 +220,14 @@ pub(super) fn verify(
                 s[*d] = Range::full(unit.memory[d]);
                 s[*d + 2] = s[r.len];
             }
-            Allocate(d, _, count) => {
+            Allocate(d, _, count) | Bump { dst: d, count, .. } => {
+                if let Bump { cursor, base, .. } = unit.code[pc] {
+                    s[cursor] = Range {
+                        kind: Type::I32,
+                        low: 0,
+                        high: s[base + 2].high,
+                    };
+                }
                 s[*d] = Range::full(Type::Buffer);
                 s[*d + 2] = Range {
                     kind: Type::I32,

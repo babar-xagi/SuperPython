@@ -2,6 +2,8 @@
 
 Start with the [Rust compiler walkthrough](rust-compiler.md) for the native `spy` CLI. This page documents the Python reference and the shared P0 instruction format. The [specification](../specification.md) also describes later milestones. Keep future features out of the runnable user examples until their tests pass.
 
+See [regions and effects](regions-and-effects.md) for the Rust allocator IR, lifetime checks and `spy explain` report fields.
+
 ## Run a development checkout
 
 On Linux x86-64 use Python 3.10+, GNU binutils and GCC. Zig is optional for the AArch64 test. From the repository root, run these commands.

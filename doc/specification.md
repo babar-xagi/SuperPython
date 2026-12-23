@@ -41,6 +41,7 @@ SPython is a statically typed general-purpose language for native applications, 
 | **P0 · Preview** | Single file, signed 32-bit arithmetic, booleans, typed locals, calls, terminal branches, literal range contracts | Implemented subset. See [frontend.py](../compiler/frontend.py) and [tests](../tests/test_compiler.py) |
 | **Rust preview beyond P0** | Mutable locals, branches, range and while loops, fixed arrays and local slices | [Native tests](../tests/native.rs). Uses `i32` indices and proof-required slicing pending `usize` and fallible borrowed slices |
 | **Rust typed errors** | Scalar `Result` and `Option`, `match`, `try`, checked arithmetic and `get` | [Backend and rejection tests](../tests/native/tagged.rs). Standard categories currently include `Overflow`, `Arithmetic`, `Bounds` and `AllocError` |
+| **Rust regions and effects preview** | Local generations, checked custom placement, effect contracts, hidden allocation detection and `spy explain` | [Working syntax](user/regions-and-effects.md) and [tests](../tests/native/regions.rs) |
 | **Rust ownership preview** | Buffer transfers, explicit allocation, last-use loans, borrowed functions and `defer` | [Implemented subset](user/ownership.md) and [tests](../tests/native/memory.rs) |
 | **Core** | Full host grammar below, static typing, aggregates, loops, results, moves, loans, effects, explicit allocation and modules | Edition 1 target |
 | **System** | Core plus explicit C boundaries and trusted memory primitives | Optional target profile |
@@ -390,7 +391,7 @@ For example, a record with `u8`, `u32` and `u16` fields has offsets 0, 4 and 8 a
 
 ## 08 Memory
 
-> **Rust preview.** [Working ownership rules](user/ownership.md) cover local scalar references, array and buffer loans, single-origin shared view returns, moves and release of `Buffer[i32]`, direct `try` bindings and `match` on `buffer_zeroed`, plus block cleanup. `system_allocator(limit)` sets an optional per-request element limit. The preview uses `i32` lengths. Mutable owner reinitialization, aggregate owners, region generations, explicit `borrows` and `effects` clauses remain design targets.
+> **Rust preview.** [Working ownership rules](user/ownership.md) cover local scalar references, array and buffer loans, single-origin shared view returns, moves and release of `Buffer[i32]`, direct `try` bindings and `match` on `buffer_zeroed`, plus block cleanup. `system_allocator(limit)` sets an optional per-request element limit. The preview uses `i32` lengths. The [region preview](user/regions-and-effects.md) adds local generations over moved buffers or edited arrays and `effects` clauses. Mutable owner reinitialization, aggregate owners and explicit `borrows` remain design targets.
 
 ### Ownership classes
 
@@ -533,6 +534,8 @@ The second function explicitly chooses a fallback. The first reports overflow. T
 If a cleanup operation can fail, expose a separate explicit operation returning Result. The programmer must handle it directly. Cleanup itself cannot start a task, cancel control flow or conceal a blocking operation. The compiler must check all exit edges, including those introduced by `try`.
 
 ### Effect summaries and capabilities
+
+> **Rust preview.** Public definitions require a declared set. Private definitions can infer effects over acyclic calls and cleanup. Native operations introduce `alloc` and `free`. Other names propagate as declared bounds. See the [implementation](developer/regions-and-effects.md).
 
 | Effect | Meaning | Required visible resource or operation |
 |---|---|---|
@@ -845,11 +848,11 @@ For quick builds use at least 30 timed runs after documented warm-ups. Report me
 | `spy test` | Build and run explicitly selected project tests on a compatible execution target |
 | `spy fmt --check main.spy` | Report formatting differences without editing the source |
 
-The Rust CLI supports check, build, ir, asm and c. Other commands and extended flags in this table remain planned. To inspect today's preview use `python3 spc.py ir examples/answer.spy --json` or the commands in the [README](../README.md). A check command must not install dependencies, invoke project code or launch the application.
+The Rust CLI supports check, build, ir, asm, c and [explain](user/cli.md), including `--function` for reports and `--deny-alloc` for entry-point policy. Other commands and extended flags in this table remain planned. To inspect today's preview use `python3 spc.py ir examples/answer.spy --json` or the commands in the [README](../README.md). A check command must not install dependencies, invoke project code or launch the application.
 
 ### Explaining a successful check
 
-The proposed `spy explain` command must use the same source snapshot and checked facts as the build. It must work without executing the application. Expose a summary first, then allow navigation to an operation, its source span and the originating callee. Inferred private signatures must be as accessible as written public signatures. The example below illustrates the future report for `work` in section 02.
+The `spy explain` command must use the same source snapshot and checked facts as the build. It must work without executing the application. Expose a summary first, then allow navigation to an operation, its source span and the originating callee. Inferred private signatures must be as accessible as written public signatures. The example below illustrates the future report for `work` in section 02.
 
 ```text
 work(a: Allocator, n: usize) -> Result[i32, Error]

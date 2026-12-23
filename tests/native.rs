@@ -432,3 +432,6 @@ mod tagged;
 
 #[path = "native/memory.rs"]
 mod memory;
+
+#[path = "native/regions.rs"]
+mod regions;

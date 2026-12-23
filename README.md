@@ -39,6 +39,16 @@ def double(x: i32) -> i32:
 
 The compiler checks the body for every input from 0 to 100 using integer bounds. Try changing the call in [answer.spy](examples/answer.spy) to `double(101)`. The caller now violates the contract. Changing the body to `return 0` still satisfies both output bounds, so a separate execution test checks the intended answer.
 
+## 🧠 Inspect allocations and cleanup
+
+```bash
+./target/release/spy explain examples/arena.spy --function main
+./target/release/spy explain examples/custom.spy --function work --json
+./target/release/spy check examples/answer.spy --deny-alloc
+```
+
+The first command traces `main -> work -> buffer_zeroed`. Compare [an inline arena](examples/inline_arena.spy) with [a rejected hidden allocation](examples/hidden.spy). The [regions and effects guide](doc/user/regions-and-effects.md) explains how to reuse storage and read the report.
+
 ## 🧭 Project status
 
 | Works in the preview | Planned for later editions |
@@ -46,10 +56,11 @@ The compiler checks the body for every input from 0 to 100 using integer bounds.
 | `i32`, `bool`, `let`, `var`, calls, branches and loops | Records and generics |
 | `Result`, `Option`, `try`, exhaustive `match`, checked arithmetic and `get` | User-defined enums and nested payloads |
 | Local arrays, shared views, exclusive edits and checked indexing | Multiple return origins and disjoint mutable splits |
-| Buffer moves, inferred loan lifetimes, explicit Linux allocation and `defer` | Arenas and custom allocators |
-| Integer contracts and overflow checks | Effect checking |
+| Buffer moves, inferred loan lifetimes, explicit Linux allocation and `defer` | Aggregate owners and owner reassignment |
+| Local arenas, custom placement, generation checks, effect inference and `spy explain` | General allocator hooks and cross-function regions |
+| Integer contracts and overflow checks | Optional formal proofs |
 | Direct x86-64 assembly, optimized C11 and AArch64 cross-builds | LLVM and device kernels |
-| Per-function object cache and JSON diagnostics | Incremental analysis, proof replay and behavior reports |
+| Per-function object cache and JSON diagnostics | Incremental analysis and proof replay |
 
 The [language specification](doc/specification.md) describes both the preview and the planned language. This is experimental software. Use trusted source files, local toolchains and private build directories.
 

@@ -10,6 +10,22 @@ pub fn ir(unit: &Unit) -> Value {
         unit.code
             .iter()
             .map(|inst| match inst {
+                Arena {
+                    id,
+                    base,
+                    cursor,
+                    policy,
+                    borrowed,
+                } => json!(["arena", id, base, cursor, policy, borrowed]),
+                Reset(id, cursor) => json!(["reset", id, cursor]),
+                Retire(d) => json!(["retire", d]),
+                Bump {
+                    dst,
+                    base,
+                    cursor,
+                    start,
+                    count,
+                } => json!(["arena_allocate", dst, base, cursor, start, count]),
                 Life(event) => match *event {
                     Event::Open(id) => {
                         let p = &unit.places[id];
@@ -162,7 +178,10 @@ pub fn c11(unit: &Unit) -> String {
     // order cannot reorder nested SPython calls.
     for inst in &unit.code {
         match inst {
-            Life(_) | Forget(_) => Ok(()),
+            Life(_) | Forget(_) | Retire(_) => Ok(()),
+            Arena{cursor,..}=>writeln!(out,"  int v{cursor} = 0;"),
+            Reset(_,cursor)=>writeln!(out,"  v{cursor} = 0;"),
+            Bump{dst,base,cursor,start,count}=>arena_c(&mut out,*dst,*base,*cursor,*start,*count),
             Allocator(d, limit) => writeln!(out, "  int v{d} = v{limit};"),
             Allocate(d, alloc, n) => {
                 writeln!(out, "  spy_mem v{d} = {{ spy_rt_allocate(v{n}, v{alloc}), v{n} }};").unwrap();
@@ -316,7 +335,15 @@ pub fn asm(unit: &Unit) -> String {
     );
     for inst in &unit.code {
         match inst {
-            Life(_) | Forget(_) => Ok(()),
+            Life(_) | Forget(_) | Retire(_) => Ok(()),
+            Arena { cursor, .. } | Reset(_, cursor) => writeln!(out, "mov {}, 0", mem(*cursor)),
+            Bump {
+                dst,
+                base,
+                cursor,
+                start,
+                count,
+            } => arena_asm(&mut out, *dst, *base, *cursor, *start, *count),
             Arg(dst, i) => {
                 let reg = unit.params[..*i].iter().map(|t| t.words()).sum::<usize>();
                 if unit.memory.contains_key(dst) {
@@ -506,4 +533,53 @@ pub fn asm(unit: &Unit) -> String {
         .unwrap();
     }
     out
+}
+
+// The callback is untrusted with respect to placement. Check available
+// space by subtraction before forming a pointer or advancing the cursor.
+fn arena_c(out: &mut String, d: Slot, b: Slot, c: Slot, p: Slot, n: Slot) -> std::fmt::Result {
+    writeln!(out, "  int v{} = v{n};", d + 2)?;
+    writeln!(
+        out,
+        "  int v{} = v{n} >= 0 && v{p} >= v{c} && v{p} <= v{b}.n && v{n} <= v{b}.n - v{p};",
+        d + 3
+    )?;
+    writeln!(out, "  spy_mem v{d} = {{ 0, v{n} }};")?;
+    writeln!(out, "  if (v{}) {{", d + 3)?;
+    writeln!(out, "    v{d}.p = v{p} ? v{b}.p + v{p} : v{b}.p;")?;
+    // Volatile stores keep this freestanding loop independent of libc.
+    writeln!(
+        out,
+        "    for (int i = 0; i < v{n}; ++i) ((volatile int *)v{d}.p)[i] = 0;"
+    )?;
+    writeln!(out, "    v{c} = v{p} + v{n};\n  }}")
+}
+
+fn arena_asm(out: &mut String, d: Slot, b: Slot, c: Slot, p: Slot, n: Slot) -> std::fmt::Result {
+    writeln!(
+        out,
+        "mov {}, 0\nmov ecx, {}\nmov {}, ecx",
+        mem(d + 3),
+        mem(n),
+        mem(d + 2)
+    )?;
+    writeln!(out, "test ecx, ecx\njs .Lskip{d}\nmov eax, {}", mem(p))?;
+    writeln!(out, "cmp eax, {}\njl .Lskip{d}", mem(c))?;
+    writeln!(
+        out,
+        "mov edx, {}\nsub edx, eax\ncmp ecx, edx\njg .Lskip{d}",
+        mem(b + 2)
+    )?;
+    writeln!(
+        out,
+        "mov rdi, {}\nlea rdi, [rdi + rax*4]\nmov {}, rdi",
+        pair(b),
+        pair(d)
+    )?;
+    writeln!(
+        out,
+        "add eax, ecx\nmov {}, eax\nxor eax, eax\nrep stosd",
+        mem(c)
+    )?;
+    writeln!(out, "mov {}, 1\n.Lskip{d}:", mem(d + 3))
 }

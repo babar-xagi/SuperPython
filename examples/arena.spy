@@ -1,0 +1,21 @@
+# Allocate one mapping and reuse it after the first owner is released.
+def work(a: Allocator) -> Result[i32, AllocError] effects(alloc, free):
+    let backing = try buffer_zeroed(a, 4)
+    let pool: Arena = arena(move backing)
+    defer release(move pool)
+    var first = try buffer_zeroed(pool, 4)
+    first[0] = 99
+    release(move first)
+    reset(pool)
+    let second = try buffer_zeroed(pool, 4)
+    defer release(move second)
+    if second[0] == 0:
+        return ok(42)
+    return ok(0)
+
+def main() -> i32:
+    match work(system_allocator()):
+        case ok(value):
+            return value
+        case err(_):
+            return 1

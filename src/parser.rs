@@ -119,6 +119,7 @@ impl<'s> Parser<'s> {
                 | "Array"
                 | "Buffer"
                 | "Allocator"
+                | "Arena"
                 | "unit"
                 | "Result"
                 | "Option"
@@ -188,6 +189,7 @@ impl<'s> Parser<'s> {
     }
     fn function(&mut self) -> Checked<Function> {
         let at = self.current().at;
+        let public = self.take("pub");
         if !self.take("def") {
             return Err(at.error("only function definitions allowed at module level"));
         }
@@ -202,6 +204,11 @@ impl<'s> Parser<'s> {
                 | "get"
                 | "buffer_zeroed"
                 | "system_allocator"
+                | "arena"
+                | "custom_allocator"
+                | "reset"
+                | "arena_used"
+                | "arena_capacity"
                 | "release"
                 | "ref"
                 | "mutref"
@@ -238,6 +245,32 @@ impl<'s> Parser<'s> {
         self.expect(")")?;
         self.expect("->")?;
         let result = self.ty()?;
+        let effects = if self.take("effects") {
+            self.expect("(")?;
+            let mut set = Effects::new();
+            while self.current().text != ")" {
+                let t = self.current();
+                if !matches!(
+                    t.text,
+                    "alloc" | "free" | "io" | "block" | "spawn" | "suspend" | "foreign" | "device"
+                ) {
+                    return Err(t.at.error(format!("unknown effect {}", t.text)));
+                }
+                if !set.insert(t.text.to_owned()) {
+                    return Err(t.at.error("duplicate effect"));
+                }
+                self.index += 1;
+                if !self.take(",") {
+                    break;
+                }
+            }
+            self.expect(")")?;
+            Some(set)
+        } else if public {
+            return Err(at.error("public functions require explicit effects(...)"));
+        } else {
+            None
+        };
         self.suite()?;
         let mut contracts = Vec::new();
         while matches!(self.current().text, "requires" | "ensures") {
@@ -257,6 +290,8 @@ impl<'s> Parser<'s> {
             });
         }
         Ok(Function {
+            effects,
+            public,
             at,
             name,
             params,
@@ -267,6 +302,9 @@ impl<'s> Parser<'s> {
     }
 
     fn annotation(&mut self) -> Checked<Annotation> {
+        if self.take("Arena") {
+            return Ok(Annotation::Arena);
+        }
         let head = self.current().text;
         if !matches!(head, "Array" | "view" | "edit" | "ref" | "mutref") {
             return self.ty().map(Annotation::Scalar);

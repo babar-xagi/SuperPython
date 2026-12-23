@@ -124,7 +124,7 @@ The [memory implementation guide](ownership.md) describes borrowed signatures, m
 
 Use four spaces and ASCII identifiers. Functions accept six register words. Each descriptor uses two. Integer literals support decimal, binary and hexadecimal. Excessive nesting and expression chains are rejected. The Python reference covers the original P0 fixtures. Rust infers loan lifetimes and reserves the built-in names described in the [changelog](../../CHANGELOG.md).
 
-The Rust CLI does not yet implement general allocator implementations, multi-origin returns, general enums, effect checking, LLVM, CUDA or `spy explain`. Interval checks establish specific safety properties. They do not prove termination or algorithm correctness.
+The [regions and effects walkthrough](regions-and-effects.md) covers local arenas, custom placement and `spy explain`. General allocator hooks, multi-origin returns, general enums, LLVM and CUDA remain planned. Interval checks establish specific safety properties. They do not prove termination or algorithm correctness.
 
 ## Verify a change
 
