@@ -2,21 +2,40 @@
 use crate::lexer::{DEDENT, END, INDENT, NL, Token, lex};
 use crate::syntax::*;
 
-pub fn parse(source: &str) -> Checked<Vec<Function>> {
-    let mut parser = Parser {
-        tokens: lex(source)?,
-        index: 0,
-    };
-    let mut functions = Vec::new();
-    while parser.current().text != END {
-        functions.push(parser.function()?);
-    }
-    Ok(functions)
+mod declarations;
+mod project;
+pub use project::Project;
+use std::collections::{HashMap, HashSet};
+
+fn builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "ok" | "err"
+            | "some"
+            | "none"
+            | "get"
+            | "buffer_zeroed"
+            | "system_allocator"
+            | "arena"
+            | "custom_allocator"
+            | "reset"
+            | "arena_used"
+            | "arena_capacity"
+            | "release"
+            | "ref"
+            | "mutref"
+            | "read"
+            | "write"
+    ) || Math::named(name).is_some()
 }
 
 struct Parser<'s> {
     tokens: Vec<Token<'s>>,
     index: usize,
+    scope: HashMap<String, String>,
+    modules: HashSet<String>,
+    params: HashMap<String, Atom>,
+    catalog: Catalog,
 }
 
 impl<'s> Parser<'s> {
@@ -132,9 +151,24 @@ impl<'s> Parser<'s> {
         }
         self.name()
     }
+    fn local_name(&mut self) -> Checked<String> {
+        let at = self.current().at;
+        let name = self.binding_name()?;
+        if self.scope.contains_key(&name)
+            || self.modules.contains(&name)
+            || self.params.contains_key(&name)
+        {
+            return Err(at.error(format!("local shadows visible declaration {name}")));
+        }
+        Ok(name)
+    }
     fn atom(&mut self, allow_error: bool) -> Checked<Atom> {
         let t = self.current();
-        let a = Atom::named(t.text)
+        let a = self
+            .params
+            .get(t.text)
+            .copied()
+            .or_else(|| Atom::named(t.text))
             .filter(|a| allow_error || matches!(a, Atom::I32 | Atom::Bool))
             .ok_or_else(|| {
                 t.at.error(if allow_error {
@@ -179,7 +213,13 @@ impl<'s> Parser<'s> {
             self.expect("]")?;
             Ok(ty)
         } else {
-            Ok(self.atom(true)?.ty())
+            if Atom::named(self.current().text).is_some()
+                || self.params.contains_key(self.current().text)
+            {
+                Ok(self.atom(true)?.ty())
+            } else {
+                self.data_type()
+            }
         }
     }
     fn suite(&mut self) -> Checked<()> {
@@ -187,37 +227,7 @@ impl<'s> Parser<'s> {
         self.expect(NL)?;
         self.expect(INDENT)
     }
-    fn function(&mut self) -> Checked<Function> {
-        let at = self.current().at;
-        let public = self.take("pub");
-        if !self.take("def") {
-            return Err(at.error("only function definitions allowed at module level"));
-        }
-        let name = self.binding_name()?;
-        // Constructor and intrinsic names are contextual. Existing programs
-        // may use e.g. ok as a bool parameter, but cannot redefine ok(...).
-        if matches!(
-            name.as_str(),
-            "ok" | "err"
-                | "some"
-                | "none"
-                | "get"
-                | "buffer_zeroed"
-                | "system_allocator"
-                | "arena"
-                | "custom_allocator"
-                | "reset"
-                | "arena_used"
-                | "arena_capacity"
-                | "release"
-                | "ref"
-                | "mutref"
-                | "read"
-                | "write"
-        ) || Math::named(&name).is_some()
-        {
-            return Err(at.error("reserved builtin function name"));
-        }
+    fn function(&mut self, at: Pos, public: bool, name: String) -> Checked<Function> {
         self.expect("(")?;
         let mut params = Vec::new();
         while self.current().text != ")" {
@@ -225,7 +235,7 @@ impl<'s> Parser<'s> {
             if params.len() == 6 {
                 return Err(p.error("expected at most six parameters"));
             }
-            let arg = self.binding_name()?;
+            let arg = self.local_name()?;
             if params.iter().any(|(n, _)| n == &arg) {
                 return Err(p.error("duplicate parameter"));
             }
@@ -245,6 +255,41 @@ impl<'s> Parser<'s> {
         self.expect(")")?;
         self.expect("->")?;
         let result = self.ty()?;
+        if params
+            .iter()
+            .map(|p| p.1)
+            .chain([result])
+            .any(|t| matches!(t,Type::Data(id) if self.catalog.layouts[id].owns_storage()))
+        {
+            return Err(at.error("owning structs are local, transfer individual Buffer fields"));
+        }
+        if public
+            && params
+                .iter()
+                .map(|p| p.1)
+                .chain([result])
+                .any(|t| matches!(t, Type::Data(id) if !self.catalog.layouts[id].public))
+        {
+            return Err(at.error("public signature exposes a private type"));
+        }
+        let borrows = if self.take("borrows") {
+            self.expect("(")?;
+            let mut names = Vec::new();
+            loop {
+                let n = self.binding_name()?;
+                if names.contains(&n) {
+                    return Err(at.error("duplicate borrow origin"));
+                }
+                names.push(n);
+                if !self.take(",") {
+                    break;
+                }
+            }
+            self.expect(")")?;
+            Some(names)
+        } else {
+            None
+        };
         let effects = if self.take("effects") {
             self.expect("(")?;
             let mut set = Effects::new();
@@ -290,6 +335,7 @@ impl<'s> Parser<'s> {
             });
         }
         Ok(Function {
+            borrows,
             effects,
             public,
             at,
@@ -360,16 +406,39 @@ impl<'s> Parser<'s> {
         while !self.take(DEDENT) {
             let at = self.current().at;
             self.expect("case")?;
-            let variant = self.name()?;
-            self.expect("(")?;
-            let binding = if variant == "none" || self.take("_") {
+            let mut variant = if self.take("_") {
+                "_".into()
+            } else {
+                self.qualified()?
+            };
+            let custom = self.take(".");
+            if custom {
+                let base = self
+                    .scope
+                    .get(&variant)
+                    .cloned()
+                    .ok_or_else(|| at.error("unknown enum"))?;
+                variant = format!("{base}.{}", self.name()?);
+            }
+            let parens = self.take("(");
+            if !custom && variant != "_" && !parens {
+                return Err(at.error("expected a case pattern"));
+            }
+            let payload = parens && variant != "none";
+            let binding = if !payload || self.take("_") {
                 None
             } else {
-                Some(self.binding_name()?)
+                Some(self.local_name()?)
             };
-            self.expect(")")?;
+            if parens {
+                self.expect(")")?;
+            }
+            if variant == "_" && parens {
+                return Err(at.error("invalid wildcard"));
+            }
             let body = self.body(depth)?;
             cases.push(Case {
+                payload,
                 at,
                 variant,
                 binding,
@@ -393,7 +462,7 @@ impl<'s> Parser<'s> {
             } else if self.take("while") {
                 Statement::While(self.expr(1, 0)?, self.body(depth)?)
             } else if self.take("for") {
-                let name = self.binding_name()?;
+                let name = self.local_name()?;
                 self.expect("in")?;
                 let low = self.expr(1, 0)?;
                 self.expect("..")?;
@@ -414,6 +483,7 @@ impl<'s> Parser<'s> {
     fn simple(&mut self) -> Checked<Statement> {
         let defer = self.take("defer");
         if defer
+            || self.modules.contains(self.current().text)
             || self
                 .tokens
                 .get(self.index + 1)
@@ -442,7 +512,12 @@ impl<'s> Parser<'s> {
         }
         let mutable = self.take("var");
         let declared = mutable || self.take("let");
-        let name = self.binding_name()?;
+        let name = self.local_name()?;
+        if !declared && self.take(".") {
+            let field = self.binding_name()?;
+            self.expect("=")?;
+            return Ok(Statement::FieldSet(name, field, self.expr(1, 0)?));
+        }
         let ty = if self.take(":") {
             Some(self.annotation()?)
         } else {
@@ -475,6 +550,15 @@ impl<'s> Parser<'s> {
         }
         let first = self.index;
         let mut left = self.primary(depth)?;
+        while self.take(".") {
+            if self.index - first > 256 {
+                return Err(at.error("field chain too long"));
+            }
+            left = Expr {
+                at,
+                kind: ExprKind::Field(Box::new(left), self.binding_name()?),
+            };
+        }
         let mut compared = false;
         loop {
             let op = match self.current().text {
@@ -516,7 +600,12 @@ impl<'s> Parser<'s> {
     fn primary(&mut self, depth: usize) -> Checked<Expr> {
         let at = self.current().at;
         let kind = if self.take("move") {
-            ExprKind::Move(self.binding_name()?)
+            let mut name = self.binding_name()?;
+            if self.take(".") {
+                name.push('.');
+                name.push_str(&self.binding_name()?);
+            }
+            ExprKind::Move(name)
         } else if self.take("try") {
             ExprKind::Try(Box::new(self.expr(4, depth + 1)?))
         } else if self.take("(") {
@@ -546,7 +635,32 @@ impl<'s> Parser<'s> {
             self.index += 1;
             ExprKind::Int(integer(text, neg, at)?)
         } else {
-            let name = self.name()?;
+            let path = self.qualified()?;
+            let symbol = self.scope.get(&path).cloned();
+            // A missing import must never resolve accidentally to a private
+            // entry-module definition through the global signature table.
+            if at.file != 0
+                && self.current().text == "("
+                && symbol.is_none()
+                && !builtin(&path)
+                && !matches!(path.as_str(), "len" | "view" | "edit" | "slice" | "unit")
+            {
+                return Err(at.error(format!("unknown module function {path}")));
+            }
+            let mut name = path.clone();
+            if let Some(base) = &symbol
+                && self.catalog.constructors.contains_key(base)
+                && self.current().text == "."
+                && self
+                    .tokens
+                    .get(self.index + 2)
+                    .is_some_and(|t| t.text == "(")
+            {
+                self.expect(".")?;
+                name = format!("{base}.{}", self.name()?);
+            } else if self.current().text == "(" || path.contains('.') {
+                name = symbol.unwrap_or(path);
+            }
             if self.take("(") {
                 let mut args = Vec::new();
                 while self.current().text != ")" {
@@ -556,6 +670,18 @@ impl<'s> Parser<'s> {
                     }
                 }
                 self.expect(")")?;
+                if name == "custom_allocator"
+                    && let Some(Expr {
+                        kind: ExprKind::Name(policy),
+                        ..
+                    }) = args.get_mut(1)
+                {
+                    if let Some(symbol) = self.scope.get(policy) {
+                        *policy = symbol.clone();
+                    } else if at.file != 0 && !policy.starts_with("__") {
+                        return Err(at.error("unknown module allocator policy"));
+                    }
+                }
                 ExprKind::Call(name, args)
             } else if self.take("[") {
                 // Missing half-open endpoints mean zero and the length of

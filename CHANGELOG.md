@@ -1,5 +1,11 @@
 # 📝 Changelog
 
+## Rust milestone 6 · Data, modules and extended ownership
+
+- Added local module imports, aliases, public interfaces, `--source-dir` and file-aware diagnostics. `spy explain` reports qualified names, concrete generic instances and returned view origins. Revisions include imported files.
+- Added inline structs with checked field mutation, enums with exhaustive matching and generic functions and data types over `i32` and `bool`. The Rust preview checks all supported specializations and rejects local bindings that shadow visible declarations.
+- Added local structs with linear buffer fields, partial moves and explicit `borrows(...)` for shared view returns. Read the [user guide](doc/user/data-and-modules.md), [compiler notes](doc/developer/data-and-modules.md) and [tests](tests/native/data.rs). The Python reference remains at P0.
+
 ## Rust milestone 5 · Regions and effects
 
 - Added local arenas backed by moved buffers or borrowed arrays, checked custom placement, explicit reset and generation checks on both native backends.

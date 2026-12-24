@@ -1,0 +1,22 @@
+struct Packet:
+    count: i32
+    data: Buffer[i32]
+
+def work(a: Allocator) -> Result[i32, AllocError] effects(alloc, free):
+    var buffer = try buffer_zeroed(a, 2)
+    buffer[1] = 42
+    let packet = Packet(2, move buffer)
+    let next = move packet
+    let count = next.count
+    let payload = move next.data
+    defer release(move payload)
+    if count == 2:
+        return ok(payload[1])
+    return ok(0)
+
+def main() -> i32:
+    match work(system_allocator()):
+        case ok(value):
+            return value
+        case err(_):
+            return 1

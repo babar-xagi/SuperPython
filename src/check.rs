@@ -34,7 +34,7 @@ impl Range {
             Type::I32 => (i32::MIN as i64, i32::MAX as i64),
             Type::Bool | Type::Option(_) | Type::Result(..) => (0, 1),
             Type::Fault(_) => (1, 4),
-            Type::Unit | Type::View(..) | Type::Buffer => (0, 0),
+            Type::Data(_) | Type::Unit | Type::View(..) | Type::Buffer => (0, 0),
             Type::Allocator => (i32::MIN as i64, i32::MAX as i64),
         };
         Self { kind, low, high }
@@ -109,6 +109,7 @@ impl Range {
 }
 
 struct Signature {
+    origins: Vec<usize>,
     params: Vec<(String, Range)>,
     result: Range,
 }
@@ -148,7 +149,39 @@ impl Signature {
                 .restrict(op, value, true)
                 .ok_or_else(|| at.error("contradictory contract"))?;
         }
-        Ok(Self { params, result })
+        let mut origins = Vec::new();
+        match (f.result, &f.borrows) {
+            (Type::View(elem, false), Some(names)) => {
+                for name in names {
+                    let idx = f
+                        .params
+                        .iter()
+                        .position(|(n, t)| n == name && matches!(t,Type::View(a,_) if *a==elem))
+                        .ok_or_else(|| f.at.error(format!("invalid borrow origin {name}")))?;
+                    origins.push(idx);
+                }
+            }
+            (Type::View(_, false), None) => {
+                origins.extend(
+                    f.params
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, (_, t))| matches!(t, Type::View(..)).then_some(i)),
+                );
+                if origins.len() > 1 {
+                    return Err(f.at.error(
+                        "a shared view needs one inferred origin or explicit borrows(...)",
+                    ));
+                }
+            }
+            (_, Some(_)) => return Err(f.at.error("borrows requires a shared view return")),
+            _ => {}
+        }
+        Ok(Self {
+            params,
+            result,
+            origins,
+        })
     }
 }
 
@@ -166,6 +199,9 @@ pub struct Region {
 }
 #[derive(Debug)]
 pub enum Inst {
+    Aggregate(Slot, Vec<Slot>),
+    Project(Slot, Slot, usize, Type),
+    Update(Slot, usize, Slot),
     Arena {
         borrowed: bool,
         id: usize,
@@ -209,6 +245,8 @@ pub enum Inst {
 }
 
 pub struct Unit {
+    pub origins: Vec<String>,
+    pub data: HashMap<Slot, Type>,
     pub regions: HashMap<Slot, usize>,
     pub positions: Vec<Pos>,
     pub cleanup_sites: HashSet<usize>,
@@ -229,7 +267,7 @@ pub struct Unit {
     pub code: Vec<Inst>,
 }
 
-pub fn analyze(functions: &[Function]) -> Checked<Vec<Unit>> {
+pub fn analyze(functions: &[Function], catalog: &Catalog) -> Checked<Vec<Unit>> {
     let mut signatures = HashMap::new();
     for f in functions {
         if signatures
@@ -243,11 +281,16 @@ pub fn analyze(functions: &[Function]) -> Checked<Vec<Unit>> {
         .get("main")
         .is_some_and(|s| s.params.is_empty() && s.result.kind == Type::I32)
     {
-        return Err(Pos { line: 1, column: 1 }.error("expected def main() -> i32"));
+        return Err(Pos {
+            file: 0,
+            line: 1,
+            column: 1,
+        }
+        .error("expected def main() -> i32"));
     }
     let mut units = Vec::new();
     for f in functions {
-        let (mut unit, positions) = lower::function(f, &signatures)?;
+        let (mut unit, positions) = lower::function(f, &signatures, catalog)?;
         ownership::verify(&unit, &positions)?;
         handling::verify(&unit, &positions)?;
         flow::verify(&unit, &positions, &signatures)?;

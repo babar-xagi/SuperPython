@@ -2,6 +2,8 @@
 
 Start with the [Rust compiler walkthrough](rust-compiler.md) for the native `spy` CLI. This page documents the Python reference and the shared P0 instruction format. The [specification](../specification.md) also describes later milestones. Keep future features out of the runnable user examples until their tests pass.
 
+See [data and modules](data-and-modules.md) for resolution, specialization, layout and multi-origin returns.
+
 See [regions and effects](regions-and-effects.md) for the Rust allocator IR, lifetime checks and `spy explain` report fields.
 
 ## Run a development checkout

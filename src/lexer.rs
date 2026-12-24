@@ -13,17 +13,22 @@ pub const DEDENT: &str = "<dedent>";
 pub const END: &str = "<end>";
 pub const NL: &str = "<newline>";
 
-pub fn lex(source: &str) -> Checked<Vec<Token<'_>>> {
+pub fn lex(source: &str, file: usize) -> Checked<Vec<Token<'_>>> {
     let mut tokens = Vec::new();
     let mut indent = 0;
     let mut closers = Vec::new();
-    let mut end = Pos { line: 1, column: 1 };
+    let mut end = Pos {
+        file,
+        line: 1,
+        column: 1,
+    };
     for (number, raw) in source.split_inclusive('\n').enumerate() {
         let line = raw
             .strip_suffix("\r\n")
             .or_else(|| raw.strip_suffix('\n'))
             .unwrap_or(raw);
         let pos = |offset| Pos {
+            file,
             line: number + 1,
             column: offset + 1,
         };
@@ -78,7 +83,7 @@ pub fn lex(source: &str) -> Checked<Vec<Token<'_>>> {
                 b'.' if bytes.get(i) == Some(&b'.') => i += 1,
                 b'-' if bytes.get(i) == Some(&b'>') => i += 1,
                 b'!' | b'=' | b'<' | b'>' if bytes.get(i) == Some(&b'=') => i += 1,
-                b':' | b',' | b'+' | b'-' | b'*' | b'=' | b'<' | b'>' => {}
+                b'.' | b':' | b',' | b'+' | b'-' | b'*' | b'=' | b'<' | b'>' => {}
                 b'\t' => return Err(pos(start).error("tabs are not allowed in source")),
                 _ => return Err(pos(start).error("unsupported character in expression")),
             }

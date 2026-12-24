@@ -2,7 +2,9 @@
 //! executions of these instructions, including later trips around a loop.
 use super::*;
 mod arena;
+mod data;
 mod memory;
+mod records;
 mod references;
 mod tagged;
 
@@ -31,6 +33,7 @@ struct Sequence {
 
 #[derive(Clone, Copy)]
 enum Local {
+    Record(usize),
     Arena(arena::Pool),
     Ref {
         id: usize,
@@ -50,6 +53,10 @@ struct Loop {
 }
 
 struct Lower<'a> {
+    catalog: &'a Catalog,
+    // A returned shared loan may depend on several caller arguments.
+    additional: HashMap<usize, Vec<usize>>,
+    inputs: HashMap<usize, usize>,
     signatures: &'a HashMap<String, Signature>,
     unit: Unit,
     positions: Vec<Pos>,
@@ -62,11 +69,17 @@ struct Lower<'a> {
 pub(super) fn function(
     f: &Function,
     signatures: &HashMap<String, Signature>,
+    catalog: &Catalog,
 ) -> Checked<(Unit, Vec<Pos>)> {
     let sig = &signatures[&f.name];
     let mut lower = Lower {
+        catalog,
+        additional: HashMap::new(),
+        inputs: HashMap::new(),
         signatures,
         unit: Unit {
+            origins: sig.origins.iter().map(|i| f.params[*i].0.clone()).collect(),
+            data: HashMap::new(),
             cleanup_sites: HashSet::new(),
             regions: HashMap::new(),
             positions: Vec::new(),
@@ -95,7 +108,9 @@ pub(super) fn function(
     for (i, (name, range)) in sig.params.iter().enumerate() {
         let arg = lower.emit(f.at, *range, |dst| Inst::Arg(dst, i));
         let local = if range.kind.memory() {
-            Local::Sequence(lower.external(f.at, arg, true, None)?)
+            let seq = lower.external(f.at, arg, true, None)?;
+            lower.inputs.insert(seq.id, i);
+            Local::Sequence(seq)
         } else {
             Local::Scalar(arg)
         };
@@ -154,7 +169,12 @@ impl Lower<'_> {
         self.labels
     }
     fn emit(&mut self, at: Pos, declared: Range, inst: impl FnOnce(Slot) -> Inst) -> Scalar {
-        let slot = if declared.kind.memory() {
+        let slot = if matches!(declared.kind, Type::Data(_)) {
+            // Four native cells plus an analysis slot for the nominal type.
+            let d = self.reserve(5);
+            self.unit.data.insert(d, declared.kind);
+            d
+        } else if declared.kind.memory() {
             let slot = self.reserve(3);
             self.unit.memory.insert(slot, declared.kind);
             slot
@@ -196,6 +216,18 @@ impl Lower<'_> {
     fn expected(&mut self, e: &Expr, env: &Env, expected: Option<Type>) -> Checked<Scalar> {
         let at = e.at;
         match &e.kind {
+            ExprKind::Field(base, name) => self.project(at, base, name, env),
+            ExprKind::Call(name, args)
+                if self
+                    .catalog
+                    .constructors
+                    .contains_key(name.split('.').next().unwrap()) =>
+            {
+                self.aggregate(at, name, args, env, expected)
+            }
+            ExprKind::Call(name, args) if self.catalog.generics.contains_key(name) => {
+                self.generic(at, name, args, env, expected)
+            }
             ExprKind::Try(inner) => self.propagate(at, inner, env),
             ExprKind::Call(name, args)
                 if matches!(name.as_str(), "some" | "none" | "ok" | "err") =>
@@ -538,9 +570,13 @@ impl Lower<'_> {
                     value,
                 } => {
                     fresh(&env, name, at)?;
+                    if self.owning_record(&mut env, name, *mutable, *ty, value)? {
+                        continue;
+                    }
                     let local = self.bind(&env, *mutable, *ty, value, at)?;
                     env.insert(name.clone(), local);
                 }
+                FieldSet(name, field, rhs) => self.update(at, name, field, rhs, &env)?,
                 Assign(name, index, rhs) => self.assign(&env, name, index.as_ref(), rhs, at)?,
                 Pass => {}
                 Invoke(call, defer) => self.invoke(call, &env, *defer)?,

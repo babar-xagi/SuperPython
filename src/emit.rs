@@ -10,6 +10,9 @@ pub fn ir(unit: &Unit) -> Value {
         unit.code
             .iter()
             .map(|inst| match inst {
+                Aggregate(d, fields) => json!(["aggregate", d, fields]),
+                Project(d, v, i, _) => json!(["field", d, v, i]),
+                Update(d, i, v) => json!(["set_field", d, i, v]),
                 Arena {
                     id,
                     base,
@@ -136,19 +139,26 @@ pub fn c11(unit: &Unit) -> String {
     let mut out = String::from("_Static_assert(sizeof(int) == 4, \"requires a 32-bit int\");\n");
     let wide = |v: &Slot| unit.tagged.contains_key(v);
     let ty = |t: Type| {
-        if t.memory() {
+        if matches!(t, Type::Data(_)) {
+            "spy_data"
+        } else if t.memory() {
             "spy_mem"
         } else {
             c_type(t.tagged())
         }
     };
     let slot_ty = |s: &Slot| {
-        if unit.memory.contains_key(s) {
+        if unit.data.contains_key(s) {
+            "spy_data"
+        } else if unit.memory.contains_key(s) {
             "spy_mem"
         } else {
             c_type(wide(s))
         }
     };
+    if !unit.data.is_empty() {
+        out.push_str("typedef struct { int cells[4]; } spy_data;\n");
+    }
     if !unit.memory.is_empty() {
         out.push_str("typedef struct { int *p; int n; } spy_mem;\nextern int *spy_rt_allocate(int, int);\nextern void spy_rt_release(int *, int);\n");
     }
@@ -178,6 +188,12 @@ pub fn c11(unit: &Unit) -> String {
     // order cannot reorder nested SPython calls.
     for inst in &unit.code {
         match inst {
+            Aggregate(d, fields) => {
+                let items = fields.iter().map(|v| format!("v{v}")).collect::<Vec<_>>().join(", ");
+                writeln!(out, "  spy_data v{d} = {{{{{items}}}}};")
+            }
+            Project(d, v, i, _) => writeln!(out, "  int v{d} = v{v}.cells[{i}];"),
+            Update(d, i, v) => writeln!(out, "  v{d}.cells[{i}] = v{v};"),
             Life(_) | Forget(_) | Retire(_) => Ok(()),
             Arena{cursor,..}=>writeln!(out,"  int v{cursor} = 0;"),
             Reset(_,cursor)=>writeln!(out,"  v{cursor} = 0;"),
@@ -235,7 +251,7 @@ pub fn c11(unit: &Unit) -> String {
                 }
                 Ok(())
             }
-            Copy(d, v) => writeln!(out, "  {} v{d} = v{v};", c_type(wide(d))),
+            Copy(d, v) => writeln!(out, "  {} v{d} = v{v};", slot_ty(d)),
             Set(d, v) => writeln!(out, "  v{d} = v{v};"),
             Jump(id) => writeln!(out, "  goto b{id};"),
             Array(base, items) => {
@@ -335,6 +351,37 @@ pub fn asm(unit: &Unit) -> String {
     );
     for inst in &unit.code {
         match inst {
+            // Slot numbers increase down the stack. Store cell zero at
+            // the lowest address to match two consecutive SysV words.
+            Aggregate(d, fields) => {
+                for i in 0..4 {
+                    if let Some(v) = fields.get(i) {
+                        writeln!(out, "mov eax, {}\nmov {}, eax", mem(*v), mem(*d + 3 - i))
+                            .unwrap();
+                    } else {
+                        writeln!(out, "mov {}, 0", mem(*d + 3 - i)).unwrap();
+                    }
+                }
+                Ok(())
+            }
+            Project(d, v, i, _) => {
+                writeln!(out, "mov eax, {}\nmov {}, eax", mem(*v + 3 - i), mem(*d))
+            }
+            Update(d, i, v) => writeln!(out, "mov eax, {}\nmov {}, eax", mem(*v), mem(*d + 3 - i)),
+            Copy(d, v) | Set(d, v) if unit.data.contains_key(d) => writeln!(
+                out,
+                "mov rax, {}\nmov {}, rax\nmov rax, {}\nmov {}, rax",
+                pair(*v),
+                pair(*d),
+                pair(*v + 2),
+                pair(*d + 2)
+            ),
+            Ret(v) if unit.data.contains_key(v) => writeln!(
+                out,
+                "mov rax, {}\nmov rdx, {}\nleave\nret",
+                pair(*v + 2),
+                pair(*v)
+            ),
             Life(_) | Forget(_) | Retire(_) => Ok(()),
             Arena { cursor, .. } | Reset(_, cursor) => writeln!(out, "mov {}, 0", mem(*cursor)),
             Bump {
@@ -346,7 +393,16 @@ pub fn asm(unit: &Unit) -> String {
             } => arena_asm(&mut out, *dst, *base, *cursor, *start, *count),
             Arg(dst, i) => {
                 let reg = unit.params[..*i].iter().map(|t| t.words()).sum::<usize>();
-                if unit.memory.contains_key(dst) {
+                if unit.data.contains_key(dst) {
+                    writeln!(
+                        out,
+                        "mov {}, {}\nmov {}, {}",
+                        pair(*dst + 2),
+                        WIDE_REGS[reg],
+                        pair(*dst),
+                        WIDE_REGS[reg + 1]
+                    )
+                } else if unit.memory.contains_key(dst) {
                     writeln!(
                         out,
                         "mov {}, {}\nmov {}, {}",
@@ -456,6 +512,19 @@ pub fn asm(unit: &Unit) -> String {
             Call(dst, name, args, _) => {
                 let mut i = 0;
                 for slot in args {
+                    if unit.data.contains_key(slot) {
+                        writeln!(
+                            out,
+                            "mov {}, {}\nmov {}, {}",
+                            WIDE_REGS[i],
+                            pair(*slot + 2),
+                            WIDE_REGS[i + 1],
+                            pair(*slot)
+                        )
+                        .unwrap();
+                        i += 2;
+                        continue;
+                    }
                     if unit.memory.contains_key(slot) {
                         writeln!(
                             out,
@@ -476,6 +545,16 @@ pub fn asm(unit: &Unit) -> String {
                     };
                     writeln!(out, "mov {reg}, {src}").unwrap();
                     i += 1;
+                }
+                if unit.data.contains_key(dst) {
+                    writeln!(
+                        out,
+                        "call sp_{name}\nmov {}, rax\nmov {}, rdx",
+                        pair(*dst + 2),
+                        pair(*dst)
+                    )
+                    .unwrap();
+                    continue;
                 }
                 if unit.memory.contains_key(dst) {
                     writeln!(

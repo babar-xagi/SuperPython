@@ -45,6 +45,8 @@ Inspect `spy ir examples/ownership.spy --json`. Place IDs and value slots are se
 | `describe`, `invalidate` | Construct a descriptor or forget element facts after an edit |
 | `release` | Invoke the memory release helper |
 
+See [data and modules](data-and-modules.md) for field moves and how the checker retains several possible origins of returned views.
+
 See [regions and effects](regions-and-effects.md) for child descriptors, borrowed backing storage and arena cleanup.
 
 ## Native layout and allocation

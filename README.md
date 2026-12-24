@@ -39,6 +39,15 @@ def double(x: i32) -> i32:
 
 The compiler checks the body for every input from 0 to 100 using integer bounds. Try changing the call in [answer.spy](examples/answer.spy) to `double(101)`. The caller now violates the contract. Changing the body to `return 0` still satisfies both output bounds, so a separate execution test checks the intended answer.
 
+## 🧱 Build a multi-file program
+
+```bash
+./target/release/spy build examples/modules/main.spy
+./target/release/spy explain examples/modules/main.spy --function lib.readings.select
+```
+
+The [entry module](examples/modules/main.spy) uses a [library](examples/modules/lib/readings.spy) with a struct, a three-variant enum and a generic function. The program returns 42. The [data and modules guide](doc/user/data-and-modules.md) also covers moving buffer fields and returning views with explicit origins.
+
 ## 🧠 Inspect allocations and cleanup
 
 ```bash
@@ -53,10 +62,11 @@ The first command traces `main -> work -> buffer_zeroed`. Compare [an inline are
 
 | Works in the preview | Planned for later editions |
 |---|---|
-| `i32`, `bool`, `let`, `var`, calls, branches and loops | Records and generics |
-| `Result`, `Option`, `try`, exhaustive `match`, checked arithmetic and `get` | User-defined enums and nested payloads |
-| Local arrays, shared views, exclusive edits and checked indexing | Multiple return origins and disjoint mutable splits |
-| Buffer moves, inferred loan lifetimes, explicit Linux allocation and `defer` | Aggregate owners and owner reassignment |
+| `i32`, `bool`, `let`, `var`, calls, branches and loops | Additional integer and floating-point types |
+| Local imports, public interfaces, structs, enums and scalar generic specialization | Package distribution, nested data types and broader generic bounds |
+| `Result`, `Option`, `try`, exhaustive `match`, checked arithmetic and `get` | Nested payloads |
+| Local arrays, shared views, exclusive edits and checked indexing | Disjoint mutable splits |
+| Buffer moves, local owning structs, multiple return origins, Linux allocation and `defer` | Passing owning structs by value and owner reassignment |
 | Local arenas, custom placement, generation checks, effect inference and `spy explain` | General allocator hooks and cross-function regions |
 | Integer contracts and overflow checks | Optional formal proofs |
 | Direct x86-64 assembly, optimized C11 and AArch64 cross-builds | LLVM and device kernels |

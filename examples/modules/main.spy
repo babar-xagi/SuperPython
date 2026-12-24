@@ -1,0 +1,16 @@
+import lib.readings as sensor
+from lib.readings import select as pick
+
+def main() -> i32 effects():
+    let original = sensor.Point(1, 0)
+    var point = original
+    point.y = pick(True, 42, 7)
+    match sensor.measure(point):
+        case sensor.Reading.Missing:
+            return 1
+        case sensor.Reading.Found(value):
+            if pick(False, False, True):
+                return value
+            return 2
+        case sensor.Reading.Active(_):
+            return 3

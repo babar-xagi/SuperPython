@@ -29,6 +29,15 @@ Run `cargo build --release --locked`, then invoke `./target/release/spy COMMAND 
 
 Inspection output includes function headings and omits the Linux entry shim. Use `build` for a runnable file.
 
+## 📂 Rust modules
+
+```bash
+./target/release/spy build examples/modules/main.spy --source-dir examples/modules
+./target/release/spy explain examples/modules/main.spy --function lib.readings.measure --json
+```
+
+The source directory defaults to the entry file’s parent. Imports resolve below that root. The checker analyzes imported definitions, and diagnostics identify their source files. Use a dotted source name for `explain`. A generic name returns all instances. Quote a single instance such as `'lib.readings.select[i32]'` in a shell. See [data and modules](data-and-modules.md).
+
 ## Build options
 
 ```bash

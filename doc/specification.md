@@ -41,6 +41,7 @@ SPython is a statically typed general-purpose language for native applications, 
 | **P0 · Preview** | Single file, signed 32-bit arithmetic, booleans, typed locals, calls, terminal branches, literal range contracts | Implemented subset. See [frontend.py](../compiler/frontend.py) and [tests](../tests/test_compiler.py) |
 | **Rust preview beyond P0** | Mutable locals, branches, range and while loops, fixed arrays and local slices | [Native tests](../tests/native.rs). Uses `i32` indices and proof-required slicing pending `usize` and fallible borrowed slices |
 | **Rust typed errors** | Scalar `Result` and `Option`, `match`, `try`, checked arithmetic and `get` | [Backend and rejection tests](../tests/native/tagged.rs). Standard categories currently include `Overflow`, `Arithmetic`, `Bounds` and `AllocError` |
+| **Rust data and modules preview** | Local imports, structs, enums, scalar generic specialization, buffer fields and explicit return origins | [Working syntax](user/data-and-modules.md) and [tests](../tests/native/data.rs) |
 | **Rust regions and effects preview** | Local generations, checked custom placement, effect contracts, hidden allocation detection and `spy explain` | [Working syntax](user/regions-and-effects.md) and [tests](../tests/native/regions.rs) |
 | **Rust ownership preview** | Buffer transfers, explicit allocation, last-use loans, borrowed functions and `defer` | [Implemented subset](user/ownership.md) and [tests](../tests/native/memory.rs) |
 | **Core** | Full host grammar below, static typing, aggregates, loops, results, moves, loans, effects, explicit allocation and modules | Edition 1 target |
@@ -283,6 +284,8 @@ Postfix binds most tightly, then unary, multiplication, addition, comparison, `a
 
 ## 05 Modules
 
+> **Rust preview.** The [module loader](developer/data-and-modules.md) supports local source imports, aliases, visibility and `--source-dir`. It reserves `std`. A toolchain library, constants and library builds are future work.
+
 One file defines one module. The build command takes a root file and an optional source directory. By default the source directory is the root file's parent. `import math.vector as vec` resolves to `math/vector.spy` below that directory. Paths are case-sensitive. Reject ambiguous names, filesystem aliases for the same module, paths escaping the source root and cyclic imports. A compiler must diagnose a cycle with the import chain. There is no executable module initialization.
 
 - Imports precede definitions. `import a.b` binds `b`. `from a.b import f as g` introduces only `g`. No wildcard imports or automatic re-exports.
@@ -326,6 +329,8 @@ An expression has one static type after inference. Named types from different de
 6. A mutable binding can hold multiple values over time but cannot change type. Reading before initialization is invalid. Every declaration initializes its binding. Loading a moved value is invalid even if the original bits remain in memory.
 
 ### Records, variants and generics
+
+> **Rust preview.** The [implemented subset](user/data-and-modules.md) supports one to four scalar fields, local buffer fields, zero or one scalar enum payload and up to two generic parameters ranging over `i32` and `bool`. Each supported combination is checked. The full bounds below describe Edition 1.
 
 ```spy
 pub struct Point:
@@ -391,7 +396,7 @@ For example, a record with `u8`, `u32` and `u16` fields has offsets 0, 4 and 8 a
 
 ## 08 Memory
 
-> **Rust preview.** [Working ownership rules](user/ownership.md) cover local scalar references, array and buffer loans, single-origin shared view returns, moves and release of `Buffer[i32]`, direct `try` bindings and `match` on `buffer_zeroed`, plus block cleanup. `system_allocator(limit)` sets an optional per-request element limit. The preview uses `i32` lengths. The [region preview](user/regions-and-effects.md) adds local generations over moved buffers or edited arrays and `effects` clauses. Mutable owner reinitialization, aggregate owners and explicit `borrows` remain design targets.
+> **Rust preview.** [Working ownership rules](user/ownership.md) cover local scalar references, array and buffer loans, single-origin shared view returns, moves and release of `Buffer[i32]`, direct `try` bindings and `match` on `buffer_zeroed`, plus block cleanup. `system_allocator(limit)` sets an optional per-request element limit. The preview uses `i32` lengths. The [region preview](user/regions-and-effects.md) adds local generations over moved buffers or edited arrays and `effects` clauses. The [extended ownership preview](user/data-and-modules.md) supports explicit `borrows` and local structs with buffer fields. Reinitialization and whole owning records across calls remain design targets.
 
 ### Ownership classes
 
@@ -501,7 +506,7 @@ There are no implicit user callbacks for arithmetic, comparison, conversion, ite
 
 ### Errors are values
 
-> **Rust preview.** Success and presence payloads support `i32` and `bool`. Error payloads also support `Overflow`, `Arithmetic`, `Bounds`, `AllocError` and the standard `Error` union over these categories. Constructors, calls, local bindings, assignment, explicit propagation and exhaustive two-arm matches are implemented. See [working examples](user/typed-errors.md). Additional standard categories and general enums remain Edition 1 targets.
+> **Rust preview.** Success and presence payloads support `i32` and `bool`. Error payloads also support `Overflow`, `Arithmetic`, `Bounds`, `AllocError` and the standard `Error` union over these categories. Constructors, calls, local bindings, assignment, explicit propagation and exhaustive two-arm matches are implemented. See [working examples](user/typed-errors.md). User enums support a single optional scalar payload per variant. Additional standard categories and nested payloads remain Edition 1 targets.
 
 `try expr` requires `expr` to have type `Result[T, E]` and the surrounding function to return a compatible Result. Success yields T. Failure returns the error immediately after the relevant cleanups. It cannot be used with Option or implicitly inserted by the compiler.
 

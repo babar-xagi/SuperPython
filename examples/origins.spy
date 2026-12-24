@@ -1,0 +1,17 @@
+# Keep both sources available until the returned view's last read.
+def choose(flag: bool, left: view[i32], right: view[i32]) -> view[i32] borrows(left, right) effects():
+    if flag:
+        return left
+    return right
+
+def main() -> i32:
+    var a = [10]
+    var b = [42]
+    let selected = choose(False, view(a), view(b))
+    let saved = get(selected, 0)
+    b[0] = 0
+    match saved:
+        case some(n):
+            return n
+        case none():
+            return 1

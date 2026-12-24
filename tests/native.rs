@@ -435,3 +435,6 @@ mod memory;
 
 #[path = "native/regions.rs"]
 mod regions;
+
+#[path = "native/data.rs"]
+mod data;

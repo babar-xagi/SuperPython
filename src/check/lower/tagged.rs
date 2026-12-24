@@ -128,6 +128,9 @@ impl Lower<'_> {
         outer: Option<Loop>,
     ) -> Checked<bool> {
         let v = self.expr(subject, env)?;
+        if matches!(v.declared.kind, Type::Data(_)) {
+            return self.variants(at, v, cases, env, outer);
+        }
         let (yes, no, success, failure) = match v.declared.kind {
             Type::Result(ok, err) => ("ok", "err", ok, Some(err)),
             Type::Option(t) => ("some", "none", t, None),

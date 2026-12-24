@@ -6,14 +6,35 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
-pub fn report(units: &[Unit], cli: &Cli, source: &str) -> Result<Value, String> {
-    let lines = source.lines().collect::<Vec<_>>();
+pub fn report(
+    units: &[Unit],
+    cli: &Cli,
+    project: &crate::parser::Project,
+) -> Result<Value, String> {
+    let mut hash = Sha256::new();
+    let mut sources = Vec::new();
+    for file in &project.files {
+        if project.files.len() > 1 {
+            hash.update(file.path.as_os_str().as_encoded_bytes());
+            hash.update([0]);
+            hash.update((file.text.len() as u64).to_le_bytes());
+        }
+        hash.update(file.text.as_bytes());
+        sources.push(file.text.lines().collect::<Vec<_>>());
+    }
+    let names = &project.catalog.names;
     let by_name = effects::index(units);
     let mut functions = Vec::new();
-    for u in units
-        .iter()
-        .filter(|u| cli.function.as_ref().is_none_or(|n| n == &u.name))
-    {
+    for u in units.iter().filter(|u| {
+        cli.function.as_ref().is_none_or(|n| {
+            n == &u.name
+                || n == &names[&u.name]
+                || names[&u.name]
+                    .split_once('[')
+                    .is_some_and(|(base, _)| base == n)
+        })
+    }) {
+        let lines = &sources[u.at.file];
         let constants: HashMap<_, _> = u
             .code
             .iter()
@@ -112,14 +133,32 @@ pub fn report(units: &[Unit], cli: &Cli, source: &str) -> Result<Value, String> 
                 Binary(_, op, ..) if op.precedence() > 1 => {
                     ("static", "Overflow ruled out on reachable paths".into())
                 }
+                Aggregate(d, _) => {
+                    let crate::syntax::Type::Data(id) = u.data[d] else {
+                        unreachable!()
+                    };
+                    (
+                        "static",
+                        format!(
+                            "Construct inline {} with no allocation",
+                            project.catalog.layouts[id].name
+                        ),
+                    )
+                }
+                Project(_, _, i, _) => ("static", format!("Read inline cell {i}")),
+                Update(_, i, _) => ("static", format!("Write mutable field {i}")),
                 Call(_, name, ..) => {
                     let target = by_name[name.as_str()];
                     callee = Some(
-                        json!({"name":name,"line":target.at.line,"effects":target.published()}),
+                        json!({"name":names[name],"source":project.files[target.at.file].path,"line":target.at.line,"effects":target.published()}),
                     );
                     (
                         "static",
-                        format!("Call {name} with effects({})", join(target.published())),
+                        format!(
+                            "Call {} with effects({})",
+                            names[name],
+                            join(target.published())
+                        ),
                     )
                 }
                 Jz(_, label) => (
@@ -138,6 +177,9 @@ pub fn report(units: &[Unit], cli: &Cli, source: &str) -> Result<Value, String> 
         }
         let path = if u.required.contains("alloc") {
             effects::allocation_path(&by_name, &u.name)
+                .into_iter()
+                .map(|n| names.get(&n).cloned().unwrap_or(n))
+                .collect()
         } else {
             Vec::new()
         };
@@ -149,7 +191,7 @@ pub fn report(units: &[Unit], cli: &Cli, source: &str) -> Result<Value, String> 
                 _ => None,
             })
             .count();
-        functions.push(json!({"name":u.name,"line":u.at.line,"header":lines[u.at.line-1].trim(),"public":u.public,
+        functions.push(json!({"name":names[&u.name],"symbol":u.name,"source":project.files[u.at.file].path,"borrows":u.origins,"line":u.at.line,"header":lines[u.at.line-1].trim(),"public":u.public,
             "effects":{"declared":u.declared,"direct":direct,"observed":u.observed,"required":u.required,"published":u.published()},
             "allocation_path":path,"branches":branches,"evidence":evidence}));
     }
@@ -160,7 +202,7 @@ pub fn report(units: &[Unit], cli: &Cli, source: &str) -> Result<Value, String> 
         ));
     }
     Ok(
-        json!({"ok":true,"source":cli.source,"revision":format!("{:x}",Sha256::digest(source.as_bytes())),
+        json!({"ok":true,"source":cli.source,"revision":format!("{:x}",hash.finalize()),
         "target":cli.target,"backend":cli.backend,"profile":"rust-preview","functions":functions,
         "trusted":["Linux mapping and release contracts","native toolchain"],
         "unknown":["peak physical memory","execution time","termination"],"proof":"not requested"}),
@@ -173,7 +215,15 @@ fn join(set: &crate::syntax::Effects) -> String {
 
 pub fn print(report: &Value) {
     for f in report["functions"].as_array().unwrap() {
-        println!("{}", f["header"].as_str().unwrap());
+        println!(
+            "{} [{}] {}",
+            f["name"].as_str().unwrap(),
+            f["source"].as_str().unwrap(),
+            f["header"].as_str().unwrap()
+        );
+        if !f["borrows"].as_array().unwrap().is_empty() {
+            println!("  Returned view depends on {}", f["borrows"]);
+        }
         let effects = &f["effects"];
         let origin = if effects["declared"].is_null() {
             "inferred"

@@ -9,7 +9,7 @@ mod syntax;
 
 use clap::Parser;
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, process::ExitCode};
+use std::{path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
 #[command(name = "spy", version, about = "Compile and inspect SPython programs")]
@@ -24,6 +24,9 @@ struct Cli {
     target: String,
     #[arg(long, default_value = "build")]
     out_dir: PathBuf,
+    /// Root directory for dotted imports (defaults to the entry file's parent).
+    #[arg(long)]
+    source_dir: Option<PathBuf>,
     /// Restrict explain to a single checked definition.
     #[arg(long)]
     function: Option<String>,
@@ -42,9 +45,21 @@ fn compile(cli: &Cli) -> Result<Value, Value> {
             "SPython source files must use the .spy extension".into(),
         ));
     }
-    let source = fs::read_to_string(&cli.source).map_err(|e| failure(e.to_string()))?;
-    let units=parser::parse(&source).and_then(|functions|check::analyze(&functions)).map_err(|d|
-        json!({"ok":false,"source":cli.source,"line":d.at.line,"column":d.at.column,"message":d.message}))?;
+    let mut project = parser::Project::default();
+    let units = project
+        .parse(&cli.source, cli.source_dir.as_deref())
+        .and_then(|()| check::analyze(&project.functions, &project.catalog))
+        .map_err(|d| {
+            let file = project
+                .files
+                .get(d.at.file)
+                .map(|f| &f.path)
+                .unwrap_or(&cli.source);
+            json!({
+                "ok": false, "source": file, "line": d.at.line,
+                "column": d.at.column, "message": d.message
+            })
+        })?;
     if cli.function.is_some() && cli.command != "explain" {
         return Err(failure("--function applies to explain".into()));
     }
@@ -55,11 +70,15 @@ fn compile(cli: &Cli) -> Result<Value, Value> {
     {
         return Err(failure(format!(
             "--deny-alloc: {}",
-            check::effects::allocation_path(&check::effects::index(&units), "main").join(" -> ")
+            check::effects::allocation_path(&check::effects::index(&units), "main")
+                .into_iter()
+                .map(|s| project.catalog.names.get(&s).cloned().unwrap_or(s))
+                .collect::<Vec<_>>()
+                .join(" -> ")
         )));
     }
     if cli.command == "explain" {
-        return explain::report(&units, cli, &source).map_err(failure);
+        return explain::report(&units, cli, &project).map_err(failure);
     }
     let names: Vec<_> = units.iter().map(|u| &u.name).collect();
     let mut report = json!({"ok":true,"functions":names});
@@ -94,7 +113,7 @@ fn main() -> ExitCode {
     if cli.json {
         println!("{report}");
     } else if !success {
-        let mut location = cli.source.display().to_string();
+        let mut location = report["source"].as_str().unwrap_or_default().to_owned();
         if !report["line"].is_null() {
             location.push_str(&format!(":{}:{}", report["line"], report["column"]));
         }

@@ -88,7 +88,7 @@ The final `read(reader)` finishes before the writer is created. Moving that read
 
 Use `view(a)` to share a sequence and `edit(a)` for exclusive access. The compiler conservatively treats the entire backing allocation as overlapping. A shorter reborrow may use an edit, and the parent can resume after the child’s last use. Copying a shared view retains its original storage dependency.
 
-[borrow.spy](../../examples/borrow.spy) passes views and edits to functions. A shared view return must derive from the function’s sole borrowed input. The caller keeps the original storage live for as long as the returned view is used. Returning a loan into a stack array or a consumed owner is rejected.
+[borrow.spy](../../examples/borrow.spy) passes views and edits to functions. The compiler infers a sole borrowed input. For multiple inputs, specify [permitted origins](data-and-modules.md) with `borrows(...)`. The caller keeps the original storage live for as long as the returned view is used. Returning a loan into a stack array or a consumed owner is rejected.
 
 ## 🧹 Scope cleanup
 
@@ -107,6 +107,6 @@ A `unit` function may fall through or use a bare `return`. Deferred arguments co
 
 The current allocator targets 64-bit Linux. The host can overcommit memory, so a successful request cannot guarantee every later page fault will succeed. Buffers hold `i32` elements and have fixed length. Use [`get`](typed-errors.md) for uncertain reads. Direct indexing still needs a proof.
 
-Scalar references stay local. Function signatures can use `view[T]`, `edit[T]` and `Buffer[i32]`, with a six-register-word limit. Each sequence takes two words. Shared view returns support one inferred origin. See [regions and effects](regions-and-effects.md) for arenas, custom placement and effect declarations. Multiple declared origins, returning edits and owner reassignment remain planned.
+Scalar references stay local. Function signatures can use `view[T]`, `edit[T]` and `Buffer[i32]`, with a six-register-word limit. Each sequence takes two words. Shared view returns support one inferred origin. See [regions and effects](regions-and-effects.md) for arenas, custom placement and effect declarations. The [data guide](data-and-modules.md) covers explicit origins and local owning structs. Returning edits and owner reassignment remain planned.
 
 [User guide](README.md) · [Compiler design](../developer/ownership.md) · [Tests](../../tests/native/memory.rs)

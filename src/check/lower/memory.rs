@@ -22,6 +22,11 @@ impl Lower<'_> {
         input: bool,
     ) -> usize {
         let id = self.unit.places.len();
+        if let Some(p) = parent
+            && let Some(other) = self.additional.get(&p).cloned()
+        {
+            self.additional.insert(id, other);
+        }
         let root = parent.map_or(id, |p| self.unit.places[p].root);
         self.unit.places.push(Place {
             arena: None,
@@ -37,6 +42,13 @@ impl Lower<'_> {
     }
 
     pub(super) fn access(&mut self, s: Sequence, write: bool, at: Pos) {
+        // Record every possible origin as used here. This extends existing
+        // last-use analysis to copies, slices, reborrows and deferred calls.
+        if let Some(other) = self.additional.get(&s.id).cloned() {
+            for id in other {
+                self.push(at, Inst::Life(Event::Read(id)));
+            }
+        }
         self.push(
             at,
             Inst::Life(if write {
@@ -261,7 +273,10 @@ impl Lower<'_> {
             }
             ExprKind::Call(name, args) => {
                 let (v, origin) = self.call(at, name, args, env)?;
-                let s = self.external(at, v, false, origin)?;
+                let s = self.external(at, v, false, origin.first().copied())?;
+                if origin.len() > 1 {
+                    self.additional.insert(s.id, origin[1..].to_vec());
+                }
                 Ok(s)
             }
             _ => Err(at.error("expected a Buffer or borrowed view")),
@@ -295,7 +310,7 @@ impl Lower<'_> {
         name: &str,
         args: &[Expr],
         env: &Env,
-    ) -> Checked<(Scalar, Option<usize>)> {
+    ) -> Checked<(Scalar, Vec<usize>)> {
         let sig = self
             .signatures
             .get(name)
@@ -307,7 +322,8 @@ impl Lower<'_> {
         let mut slots = Vec::new();
         let mut loans = Vec::new();
         let mut moves = Vec::new();
-        for (arg, (param, expected)) in args.iter().zip(&sig.params) {
+        let mut origins = Vec::new();
+        for (index, (arg, (param, expected))) in args.iter().zip(&sig.params).enumerate() {
             let ty = expected.kind;
             let v = if ty.memory() {
                 let s = match (&arg.kind, ty) {
@@ -328,6 +344,12 @@ impl Lower<'_> {
                     self.consume(s, arg.at)?;
                     moves.push(self.place(arg.at, None, false, true, false));
                 } else {
+                    if sig.origins.contains(&index) {
+                        origins.push(s.id);
+                        if let Some(extra) = self.additional.get(&s.id) {
+                            origins.extend_from_slice(extra);
+                        }
+                    }
                     loans.push(s);
                 }
                 desc
@@ -358,17 +380,9 @@ impl Lower<'_> {
                 self.push(at, Inst::Forget(s.region));
             }
         }
-        let origin = if matches!(sig.result.kind, Type::View(..)) {
-            Some(
-                loans
-                    .first()
-                    .ok_or_else(|| at.error("missing borrowed origin"))?
-                    .id,
-            )
-        } else {
-            None
-        };
-        Ok((result, origin))
+        origins.sort_unstable();
+        origins.dedup();
+        Ok((result, origins))
     }
 
     pub(super) fn return_value(&mut self, e: &Expr, env: &Env, at: Pos) -> Checked<()> {
@@ -380,20 +394,17 @@ impl Lower<'_> {
             if result.kind == Type::Buffer {
                 self.consume(s, at)?;
             } else {
-                let root = self.unit.places[s.id].root;
-                if !self.unit.places[root].input || self.unit.places[root].owner {
-                    return Err(at.error("cannot return a view of local or owned storage"));
-                }
-                if self
-                    .unit
-                    .params
-                    .iter()
-                    .filter(|t| matches!(t, Type::View(..)))
-                    .count()
-                    != 1
-                    || matches!(result.kind, Type::View(_, true))
+                let allowed = &self.signatures[&self.unit.name].origins;
+                for id in
+                    std::iter::once(&s.id).chain(self.additional.get(&s.id).into_iter().flatten())
                 {
-                    return Err(at.error("return a shared view with one inferred borrowed origin"));
+                    let root = self.unit.places[*id].root;
+                    if !self.unit.places[root].input || self.unit.places[root].owner {
+                        return Err(at.error("cannot return a view of local or owned storage"));
+                    }
+                    if !allowed.contains(&self.inputs[&root]) {
+                        return Err(at.error("returned view exceeds declared borrow origins"));
+                    }
                 }
                 keep = Some(s);
             }

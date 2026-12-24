@@ -1,0 +1,22 @@
+# A library can keep helpers private and publish checked interfaces.
+pub struct Point:
+    x: i32
+    y: i32
+
+pub enum Reading:
+    Missing
+    Found(i32)
+    Active(bool)
+
+def sample(p: Point) -> i32:
+    return p.y
+
+pub def measure(p: Point) -> Reading effects():
+    if p.x < 0:
+        return Reading.Missing()
+    return Reading.Found(sample(p))
+
+pub def select[T: Copy](flag: bool, a: T, b: T) -> T effects():
+    if flag:
+        return a
+    return b

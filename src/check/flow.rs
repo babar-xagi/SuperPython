@@ -198,7 +198,33 @@ pub(super) fn verify(
     while let Some((pc, mut s)) = queue.pop_first() {
         let at = positions[pc];
         match &unit.code[pc] {
+            Aggregate(d, fields) => {
+                s[*d] = Range::full(unit.data[d]);
+                for i in 0..4 {
+                    s[*d + i + 1] = fields.get(i).map_or(Range::point(Type::I32, 0), |v| Range {
+                        kind: Type::I32,
+                        ..s[*v]
+                    });
+                }
+            }
+            Project(d, base, i, ty) => {
+                let fact = Range {
+                    kind: *ty,
+                    ..s[*base + 1 + i]
+                };
+                let full = Range::full(*ty);
+                s[*d] = if fact.fits(full) { fact } else { full };
+            }
+            Update(base, i, v) => {
+                s[*base + 1 + i] = Range {
+                    kind: Type::I32,
+                    ..s[*v]
+                }
+            }
             Arg(dst, i) => {
+                if unit.data.contains_key(dst) {
+                    s[*dst + 1..*dst + 5].fill(Range::full(Type::I32));
+                }
                 s[*dst] = sig.params[*i].1;
                 if s[*dst].kind.memory() {
                     s[*dst + 2] = Range {
@@ -294,6 +320,9 @@ pub(super) fn verify(
             Const(dst, x, kind) => s[*dst] = Range::point(*kind, (*x).into()),
             Copy(d, v) | Set(d, v) => {
                 s[*d] = s[*v];
+                if unit.data.contains_key(d) {
+                    s.copy_within(*v + 1..*v + 5, *d + 1);
+                }
                 if unit.tagged.contains_key(d) {
                     s[*d + 1] = s[*v + 1];
                 }
@@ -342,6 +371,9 @@ pub(super) fn verify(
                     }
                 }
                 s[*d] = callee.result;
+                if unit.data.contains_key(d) {
+                    s[*d + 1..*d + 5].fill(Range::full(Type::I32));
+                }
                 if callee.result.kind.memory() {
                     s[*d + 2] = Range {
                         kind: Type::I32,

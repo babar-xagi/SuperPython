@@ -1,6 +1,7 @@
 //! Source-level representation. Every diagnostic refers to one-based source positions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pos {
+    pub file: usize,
     pub line: usize,
     pub column: usize,
 }
@@ -24,6 +25,7 @@ pub type Checked<T> = Result<T, Diagnostic>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
+    Data(usize),
     Unit,
     Allocator,
     Buffer,
@@ -85,7 +87,11 @@ impl Type {
         matches!(self, Self::Buffer | Self::View(..))
     }
     pub fn words(self) -> usize {
-        if self.memory() { 2 } else { 1 }
+        if self.memory() || matches!(self, Self::Data(_)) {
+            2
+        } else {
+            1
+        }
     }
     pub fn tagged(self) -> bool {
         matches!(self, Self::Option(_) | Self::Result(..))
@@ -183,6 +189,7 @@ pub struct Expr {
 }
 #[derive(Clone)]
 pub enum ExprKind {
+    Field(Box<Expr>, String),
     Move(String),
     Int(i32),
     Bool(bool),
@@ -230,12 +237,14 @@ pub struct Stmt {
     pub kind: Statement,
 }
 pub struct Case {
+    pub payload: bool,
     pub at: Pos,
     pub variant: String,
     pub binding: Option<String>,
     pub body: Block,
 }
 pub enum Statement {
+    FieldSet(String, String, Expr),
     Invoke(Expr, bool),
     Match(Expr, Vec<Case>),
     Bind {
@@ -254,6 +263,7 @@ pub enum Statement {
     Pass,
 }
 pub struct Function {
+    pub borrows: Option<Vec<String>>,
     pub effects: Option<Effects>,
     pub public: bool,
     pub at: Pos,
@@ -265,3 +275,28 @@ pub struct Function {
 }
 
 pub type Effects = std::collections::BTreeSet<String>;
+
+// Each concrete layout gets a nominal identity. The spelling of a type
+// variable never reaches the native ABI or the ownership checker.
+#[derive(Default)]
+pub struct Catalog {
+    pub names: std::collections::HashMap<String, String>,
+    pub layouts: Vec<Layout>,
+    pub types: std::collections::HashMap<String, usize>,
+    pub constructors: std::collections::HashMap<String, Vec<usize>>,
+    pub generics: std::collections::HashMap<String, Vec<String>>,
+}
+
+pub struct Layout {
+    pub base: String,
+    pub name: String,
+    pub public: bool,
+    pub variants: bool,
+    pub members: Vec<(String, Option<Type>)>,
+}
+
+impl Layout {
+    pub fn owns_storage(&self) -> bool {
+        self.members.iter().any(|(_, t)| *t == Some(Type::Buffer))
+    }
+}
