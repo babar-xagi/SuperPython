@@ -121,6 +121,7 @@ impl Parser<'_> {
         }
         for (at, d) in decls {
             self.scalar_payload = false;
+            let mut owner_generic = false;
             for bits in 0..(1 << d.params.len()) {
                 self.index = d.start;
                 self.params.clear();
@@ -148,9 +149,20 @@ impl Parser<'_> {
                     self.catalog.names.insert(symbol.clone(), label);
                     let f = self.function(at, d.public, symbol.clone())?;
                     if !args.is_empty() {
-                        if f.params.iter().any(|(_, t)| !copy_value(*t)) || !copy_value(f.result) {
+                        owner_generic |=
+                            f.params.iter().map(|(_, t)| *t).chain([f.result]).any(|t| {
+                                matches!(t, Type::Handle(Resource::Vec(_) | Resource::HashMap(..)))
+                            });
+                        if f.failure.is_some() {
+                            return Err(at.error("owner factories require concrete signatures"));
+                        }
+                        let transferable = |t| copy_value(t) || matches!(t, Type::Handle(_));
+                        if f.params.iter().any(|(_, t)| !transferable(*t))
+                            || !(transferable(f.result)
+                                || (owner_generic && f.result == Type::Unit))
+                        {
                             return Err(at.error(
-                                "generic functions require copyable values or tagged results",
+                                "generic functions require copyable values, collection owners or tagged results",
                             ));
                         }
                         self.catalog
@@ -219,6 +231,9 @@ impl Parser<'_> {
                     });
                 }
             }
+            if owner_generic && self.scalar_payload {
+                self.collection_variants(at, &d, functions);
+            }
             // Only plain, single-parameter functions support the additional
             // scalar ABI. These candidate bodies enter lowering on first use.
             if d.kind == "def" && d.params.len() == 1 && !self.scalar_payload {
@@ -242,6 +257,40 @@ impl Parser<'_> {
         }
         layout::resolve(&mut self.catalog, first)?;
         Ok(exports)
+    }
+
+    // Base i32/bool variants have already passed parsing. Add candidates
+    // from the finite cell domain, checking their bodies only if called.
+    // A parameter also used in a narrower layout may rule out a candidate.
+    fn collection_variants(&mut self, at: Pos, d: &Declaration, functions: &mut Vec<Function>) {
+        let domain = ["i32", "bool", "i8", "u8", "i16", "u16", "u32"];
+        let end = self.index;
+        for index in 0..domain.len().pow(d.params.len() as u32) {
+            let mut n = index;
+            let mut args = Vec::new();
+            for p in &d.params {
+                let ty = domain[n % domain.len()];
+                n /= domain.len();
+                let atom =
+                    Atom::named(ty).unwrap_or_else(|| Atom::Integer(Number::named(ty).unwrap()));
+                self.params.insert(p.clone(), atom);
+                args.push(ty);
+            }
+            if args.iter().all(|t| matches!(*t, "i32" | "bool")) {
+                continue;
+            }
+            self.index = d.start;
+            let symbol = format!("__g{}_{}", args.join("_"), d.name);
+            if let Ok(mut f) = self.function(at, d.public, symbol.clone()) {
+                f.on_demand = true;
+                self.catalog
+                    .names
+                    .insert(symbol.clone(), format!("{}[{}]", d.display, args.join(",")));
+                self.catalog.generics.get_mut(&d.name).unwrap().push(symbol);
+                functions.push(f);
+            }
+        }
+        self.index = end;
     }
 
     pub(super) fn qualified(&mut self) -> Checked<String> {

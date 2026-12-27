@@ -104,11 +104,11 @@ pub fn report(
                 Life(Event::Open(id)) if u.places[*id].owner => (
                     "static",
                     match u.places[*id].resource {
-                        Some(crate::syntax::Resource::File) => {
+                        Some(r) if r.file() => {
                             format!("File owner {id} must close on every exit")
                         }
                         Some(kind) => {
-                            format!("{kind:?} owner {id} must transfer or release on every exit")
+                            format!("{kind} owner {id} must transfer or release on every exit")
                         }
                         None => format!("Owner {id} must transfer or release on every exit"),
                     },
@@ -141,6 +141,22 @@ pub fn report(
                 Text(_, s) => (
                     "static",
                     format!("{} UTF-8 bytes in read-only storage", s.len()),
+                ),
+                StorageWords(..) => ("runtime", "Check capacity and region word count".into()),
+                RegionStorage(_, _, _, _, old, kind) => (
+                    "runtime",
+                    if old.is_some() {
+                        "Reserve in original region or return AllocError, retain old extent until reset".into()
+                    } else {
+                        format!(
+                            "Create {} with a stack header and arena backing",
+                            if let crate::syntax::Type::Handle(k) = kind {
+                                k.to_string()
+                            } else {
+                                unreachable!()
+                            }
+                        )
+                    },
                 ),
                 HandleValid(..) => ("runtime", "Acquire a linear owner only on success".into()),
                 TextValid(..) => (
@@ -192,7 +208,7 @@ pub fn report(
                         Type::Result(_, err) => {
                             detail.push_str(&format!(", failure returns {err:?}"))
                         }
-                        Type::Handle(Resource::File) => {
+                        Type::Handle(Resource::File | Resource::Writer) => {
                             detail.push_str(", open may return IoError")
                         }
                         Type::Handle(_) => detail.push_str(", creation may return AllocError"),

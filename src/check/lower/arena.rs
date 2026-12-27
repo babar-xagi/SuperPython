@@ -161,3 +161,44 @@ impl Lower<'_> {
         v
     }
 }
+
+impl Lower<'_> {
+    /// Reuse the same checked bump and pure placement policy as Buffer.
+    /// Only the initialized data lives in the region. The header is a
+    /// function-local value with the same lifetime as this owner.
+    pub(super) fn collection_storage(
+        &mut self,
+        at: Pos,
+        kind: Resource,
+        pool: Pool,
+        cap: &Expr,
+        env: &Env,
+        old: Option<Slot>,
+    ) -> Checked<Scalar> {
+        let layout = match kind {
+            Resource::Vec(_) => 0,
+            Resource::String => 1,
+            Resource::HashMap(..) => 2,
+            _ => return Err(at.error("file handles cannot use region storage")),
+        };
+        let cap = self.integer(cap, env)?;
+        let count = self.emit(at, Range::full(Type::I32), |d| {
+            Inst::StorageWords(d, layout, cap, old)
+        });
+        let mem = self.bump(at, pool, count.slot);
+        let result = if old.is_some() {
+            Type::Result(Atom::I32, Atom::AllocError)
+        } else {
+            Type::Handle(kind)
+        };
+        let value = self.emit(at, Range::full(result), |d| {
+            Inst::RegionStorage(d, layout, cap, mem.slot, old, result)
+        });
+        if old.is_none() {
+            // Six header cells and one alignment cell for x86-64.
+            self.reserve(7);
+            self.pool_origins.insert(value.slot, pool);
+        }
+        Ok(value)
+    }
+}

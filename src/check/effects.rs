@@ -6,7 +6,7 @@ use Inst::*;
 pub fn direct(inst: &Inst) -> Option<&'static str> {
     match inst {
         Allocate(..) | Bump { .. } => Some("alloc"),
-        Release(_) | Retire(_) | Reset(..) => Some("free"),
+        RegionStorage(_, _, _, _, Some(_), _) | Release(_) | Retire(_) | Reset(..) => Some("free"),
         _ => None,
     }
 }

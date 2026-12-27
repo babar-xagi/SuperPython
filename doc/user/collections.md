@@ -1,6 +1,6 @@
 # 🧰 Collections, iterators and file handles
 
-The Rust preview supports `Vec[i32]`, an owned UTF-8 `String`, `HashMap[i32, i32]` and Linux `File` handles. These are local, linear owners. The compiler checks the cleanup path even when a `try` can leave the function early.
+The Rust preview supports `Vec[T]`, an owned UTF-8 `String`, `HashMap[K, V]` and Linux files. These are linear owners. See [generic collections and ownership transfer](generic-collections.md) for supported types, move-only calls, arenas and custom placement. The compiler checks the cleanup path even when a `try` can leave the function early.
 
 ## 🚀 Run the examples
 
@@ -51,7 +51,7 @@ def main() -> i32:
 ```
 
 1. `system_allocator(8)` sets a per-request limit of eight logical elements. Constructing the allocator itself takes no heap storage.
-2. `new(heap, capacity)` allocates a header and, for positive capacity, separate backing storage. The limit applies to logical capacity. Metadata, page rounding and temporary storage during growth are extra. A zero-capacity collection still owns a header.
+2. With a system allocator, `new(heap, capacity)` allocates a header and, for positive capacity, separate backing storage. The limit applies to logical capacity. Metadata, page rounding and temporary storage during growth are extra. A zero-capacity collection still owns a header.
 3. `defer release(move values)` reserves cleanup on all subsequent exits. Reads and writes remain possible. Moving again or explicitly releasing the same owner fails the check.
 4. `reserve(owner, minimum)` uses the original allocator. The argument is the desired **total** capacity. A smaller nonnegative request keeps the current capacity. Successful growth preserves entries. On failure the original owner, contents and capacity remain valid.
 5. `push`, `append` and `put` never grow automatically. A full collection returns `Bounds` for an insertion that needs extra space. You can handle that case, reserve more and retry.
@@ -60,7 +60,7 @@ def main() -> i32:
 
 ## 📚 Operations
 
-Import `std.vec`, `std.string` or `std.map`. All lengths, capacities, indices, map keys and integer values are `i32`. Each module provides the following operations.
+Import `std.vec`, `std.string` or `std.map`. Lengths, capacities and indices are `i32`. Elements, keys and values use the selected types. Each module provides the following operations.
 
 | Call | Result | Possible effects |
 |---|---|---|
@@ -76,13 +76,13 @@ Use `var` for mutation. All bounded updates in the table below have empty effect
 |---|---|
 | `vec.push(v, x)` | New length or `Bounds` |
 | `vec.set(v, i, x)` | Stored value or `Bounds` outside the initialized prefix |
-| `vec.get(v, i)`, `vec.pop(v)` | `Option[i32]`. A negative or past-end index and an empty pop return `none()` |
-| `vec.view(v)` | Shared `view[i32]` of the initialized prefix. Pass it to existing view functions without copying |
+| `vec.get(v, i)`, `vec.pop(v)` | `Option[T]`. A negative or past-end index and an empty pop return `none()` |
+| `vec.view(v)` | Shared `view[T]` of the initialized prefix for `i32` and `bool`. Pass it to existing view functions without copying |
 | `string.append(s, text)` | New byte length or `Bounds`. Takes a valid `str` and appends all its bytes or none |
 | `string.equal(s, text)` | `bool` comparing exact bytes against a `str` |
 | `string.byte_at(s, i)` | `Option[i32]` with a byte from 0 to 255 |
 | `map.put(m, key, value)` | Live entry count or `Bounds`. Replacing an existing key works even at capacity |
-| `map.get(m, key)`, `map.remove(m, key)` | `Option[i32]`. Removal returns the previous value |
+| `map.get(m, key)`, `map.remove(m, key)` | `Option[V]`. Removal returns the previous value |
 | `map.key_at(m, i)` | Key at physical slot `i` or `none()`. Slot order may change during growth |
 
 The owned `String` accepts [static strings and checked slices](standard-library.md). It preserves embedded NUL bytes. Appending `"🐍"` requires four free bytes. Raw file bytes cannot be reinterpreted as text. Use `io.write_string(s)` or `fs.write_string(file, s)` for a single synchronous transfer.
@@ -94,7 +94,7 @@ for score in vec.items(scores):
     let size = try map.put(counts, score, score)
 ```
 
-`vec.items(v)` visits values in index order. `string.bytes(s)` visits UTF-8 bytes. `map.keys(m)` visits each live key once in unspecified order and scans the entire capacity. Each iteration binds a copied `i32`. These adapters are available only after `in`. They support nesting, `break`, `continue` and early return without heap allocation. During the loop you can read the source, including nested iteration. You cannot mutate, move or release it, even immediately before `break`.
+`vec.items(v)` visits values in index order. `string.bytes(s)` visits UTF-8 bytes. `map.keys(m)` visits each live key once in unspecified order and scans the entire capacity. The binding is a copied element, byte, key or [map value](generic-collections.md) of the corresponding type. These adapters are available only after `in`. They support nesting, `break`, `continue` and early return without heap allocation. During the loop you can read the source, including nested iteration. You cannot mutate, move or release it, even immediately before `break`.
 
 A vector view has a different lifetime rule. Its loan ends after its last possible use, including uses through aliases, returned views and subsequent loop iterations. For example, this change to `answer` fails at `reserve`.
 
@@ -142,6 +142,6 @@ A bare `try fs.write(file, text)` before closing the handle would leak on the er
 "$spy" explain examples/string.spy --function greet --json
 ```
 
-The allocation policy tracks SPython heap effects. Kernel resources and native stack use are outside that policy. The current owners stay local, with no owner parameters, owner returns or nested owner payloads. Collections use `system_allocator`. Arenas, custom placement, generic element types, mutable collection iterators, seeking and automatic I/O retries remain future work.
+The allocation policy tracks SPython heap effects. Kernel resources and native stack use are outside that policy. System owners can cross function boundaries with [explicit moves](generic-collections.md). Arena-backed collections stay local. Nested owner payloads, mutable iterators, seeking and automatic I/O retries remain future work.
 
 [Compiler design](../developer/collections.md) · [Ownership](ownership.md) · [Regions and effects](regions-and-effects.md) · [User guide](README.md)

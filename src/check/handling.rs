@@ -16,7 +16,12 @@ pub(super) fn verify(unit: &Unit, positions: &[Pos]) -> Checked<()> {
         if let Label(id) = inst {
             labels.insert(*id, pc);
         }
-        if let Arg(d, _) | Copy(d, _) | Pack(d, ..) | CheckedMath(d, ..) | Call(d, ..) = inst
+        if let Arg(d, _)
+        | Copy(d, _)
+        | Pack(d, ..)
+        | CheckedMath(d, ..)
+        | RegionStorage(d, ..)
+        | Call(d, ..) = inst
             && result(d)
         {
             origins.insert(*d, positions[pc]);
@@ -44,8 +49,13 @@ pub(super) fn verify(unit: &Unit, positions: &[Pos]) -> Checked<()> {
         let ignored = |slot: &Slot| {
             origins[slot].error("unhandled Result: match, propagate with try, pass or return it")
         };
-        if let Arg(d, _) | Copy(d, _) | Set(d, _) | Pack(d, ..) | CheckedMath(d, ..) | Call(d, ..) =
-            inst
+        if let Arg(d, _)
+        | Copy(d, _)
+        | Set(d, _)
+        | Pack(d, ..)
+        | CheckedMath(d, ..)
+        | RegionStorage(d, ..)
+        | Call(d, ..) = inst
             && result(d)
             && !pending.insert(*d)
         {

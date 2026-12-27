@@ -23,6 +23,7 @@ impl fmt::Display for Range {
             Type::I32 => "i32",
             Type::Bool => "bool",
             Type::Str => return f.write_str("str"),
+            Type::Handle(k) => return write!(f, "{k}"),
             Type::Number(n) => {
                 let name = format!("{n:?}").to_lowercase();
                 if n.float() {
@@ -129,7 +130,9 @@ impl Range {
     }
 }
 
+#[derive(Clone, Debug)]
 struct Signature {
+    failure: Option<Atom>,
     origins: Vec<usize>,
     params: Vec<(String, Range)>,
     result: Range,
@@ -199,6 +202,7 @@ impl Signature {
             _ => {}
         }
         Ok(Self {
+            failure: f.failure,
             params,
             result,
             origins,
@@ -225,6 +229,9 @@ pub enum Inst {
     TextLen(Slot, Slot),
     TextValid(Slot, Slot),
     HandleValid(Slot, Slot),
+    StorageWords(Slot, i32, Slot, Option<Slot>),
+    // Destination, layout, logical capacity, checked bump, old owner, result.
+    RegionStorage(Slot, i32, Slot, Slot, Option<Slot>, Type),
     Aggregate(Slot, Vec<Slot>),
     Project(Slot, Slot, usize, Type),
     Update(Slot, usize, Slot),
@@ -271,6 +278,7 @@ pub enum Inst {
 }
 
 pub struct Unit {
+    native_calls: HashMap<Slot, Signature>,
     pub handles: HashSet<Slot>,
     pub numbers: HashMap<Slot, crate::numeric::Number>,
     pub origins: Vec<String>,
@@ -301,6 +309,7 @@ pub fn analyze(functions: &[Function], catalog: &Catalog) -> Checked<Vec<Unit>> 
         signatures.insert(
             f.symbol(),
             Signature {
+                failure: None,
                 origins: vec![],
                 params: f
                     .params

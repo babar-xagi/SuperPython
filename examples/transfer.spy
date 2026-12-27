@@ -1,0 +1,27 @@
+import std.fs
+
+def create(path: str) -> Result[Writer, IoError] effects(io, block):
+    let file = try fs.create_new(path)
+    return ok(move file)
+
+def finish(output: Writer, message: str) -> Result[i32, IoError] effects(io, block):
+    match fs.write(output, message):
+        case ok(count):
+            let closed = try fs.close(move output)
+            return ok(count)
+        case err(problem):
+            let closed = try fs.close(move output)
+            return err(problem)
+
+def save() -> Result[i32, IoError] effects(io, block):
+    let file = try create("transfer.txt")
+    return finish(move file, "42")
+
+def main() -> i32 effects(io, block):
+    match save():
+        case ok(n):
+            if n == 2:
+                return 42
+            return 2
+        case err(_):
+            return 1

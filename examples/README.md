@@ -12,6 +12,9 @@ Run commands from the repository root. Successful programs return their answer i
 | [nested.spy](nested.spy) | Rust · nested generics, field update and enum payload | Returns 42 |
 | [select.spy](select.spy) | Rust · specialize a function for text, `u64` and `f32` | Returns 42 |
 | [echo.spy](echo.spy) | Rust · one stdin transfer and byte output | Echoes up to eight bytes and returns the count on success |
+| [generic_collections.spy](generic_collections.spy) | Rust · [generic owners](../doc/user/generic-collections.md) | Moves a vector through a generic function and consumes a map in a typed lookup. Returns 42 |
+| [region_collections.spy](region_collections.spy) | Rust · region growth | Shares a custom allocator between three collections and checks the cursor. Returns 42 |
+| [transfer.spy](transfer.spy) | Rust · run in a fresh directory | Creates `transfer.txt`, transfers write permission and checks close. Returns 42 or 1 if the path exists |
 | [collections.spy](collections.spy) | Rust · [collections](../doc/user/collections.md) | Grows a vector and sums entries through map iteration. Returns 42 |
 | [string.spy](string.spy) | Rust · owned UTF-8 | Appends, iterates and prints `🐍 SPython` with a newline. Returns 42 |
 | [handles.spy](handles.spy) | Rust · run in a fresh directory | Creates `pair.txt`, reads back `AB` and closes both handles. Returns 42 or 1 when the path exists |

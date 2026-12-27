@@ -66,4 +66,21 @@ int main(void) {
     }
     sp___std_map_release(h);
     assert(!live);
+
+    /* Headers can sit on the stack while data starts at an odd word in
+     * a borrowed int array. No mapping is released by the child owner. */
+    storage local;
+    int backing[14] = {0};
+    int n = spy_rt_words(MAP, 1, 0);
+    assert(n == 3);
+    h = spy_rt_region_new(&local, (spy_mem){backing + 1, n}, 1, 1);
+    assert(h && sp___std_map_put(h, -1, 42) == success(1));
+    assert(spy_rt_words(MAP, 1, h) == -1);
+    assert(spy_rt_words(MAP, MAX_WORDS, h) == -1);
+    assert(spy_rt_region_grow(h, (spy_mem){0}, 3, 0, MAP) == ALLOC_ERROR);
+    assert(spy_rt_region_grow(h, (spy_mem){backing + 4, 9}, 3, 1, MAP) == success(3));
+    assert(sp___std_map_get(h, -1) == success(42));
+    assert(sp___std_map_remove(h, -1) == success(42));
+    sp___std_map_release(h);
+    assert(!live && !available);
 }

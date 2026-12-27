@@ -34,6 +34,13 @@ impl Number {
             _ => return None,
         })
     }
+    /// The success field of a standard tagged result is one 32-bit cell.
+    pub fn fits_cell(self) -> bool {
+        matches!(
+            self,
+            Self::I8 | Self::I16 | Self::U8 | Self::U16 | Self::U32
+        )
+    }
     pub fn float(self) -> bool {
         matches!(self, Self::F32 | Self::F64)
     }

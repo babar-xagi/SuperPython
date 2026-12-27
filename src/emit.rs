@@ -14,6 +14,8 @@ pub fn ir(unit: &Unit) -> Value {
                 Number(d, bits) => json!(["number", d, format!("{:?}", unit.numbers[d]), bits]),
                 Text(d, s) => json!(["str", d, s]),
                 TextLen(d, s) => json!(["byte_len", d, s]),
+                StorageWords(d, k, c, old) => json!(["storage_words", d, k, c, old]),
+                RegionStorage(d, k, c, b, old, _) => json!(["region_storage", d, k, c, b, old]),
                 HandleValid(d, s) => json!(["valid_owner", d, s]),
                 TextValid(d, s) => json!(["valid_slice", d, s]),
                 Aggregate(d, fields) => json!(["aggregate", d, fields]),
@@ -163,7 +165,7 @@ pub fn c11(unit: &Unit) -> String {
         } else if t.memory() {
             "spy_mem"
         } else {
-            c_type(t.tagged() || matches!(t, Type::Number(_)))
+            c_type(t.tagged() || matches!(t, Type::Number(_) | Type::Handle(_)))
         }
     };
     let slot_ty = |s: &Slot| {
@@ -187,12 +189,26 @@ pub fn c11(unit: &Unit) -> String {
     if !unit.memory.is_empty() {
         out.push_str("typedef struct { int *p; int n; } spy_mem;\nextern int *spy_rt_allocate(int, int);\nextern void spy_rt_release(int *, int);\n");
     }
+    if unit.code.iter().any(|i| matches!(i, RegionStorage(..))) {
+        out.push_str("typedef struct { void *data; int len, cap, limit; } spy_storage;\nextern int spy_rt_words(int,int,unsigned long long);\nextern unsigned long long spy_rt_region_new(spy_storage *,spy_mem,int,int);\nextern unsigned long long spy_rt_region_grow(unsigned long long,spy_mem,int,int,int);\n");
+    }
     let mut declarations = BTreeSet::new();
     for inst in &unit.code {
         if let Call(d, callee, args, _) = inst {
             declarations.insert((
                 callee,
-                prototype(callee, slot_ty(d), args.iter().map(slot_ty)),
+                prototype(
+                    callee,
+                    slot_ty(d),
+                    args.iter().map(|s| {
+                        if crate::library::lookup(callee).is_some() && unit.numbers.contains_key(s)
+                        {
+                            "int"
+                        } else {
+                            slot_ty(s)
+                        }
+                    }),
+                ),
             ));
         }
     }
@@ -220,6 +236,12 @@ pub fn c11(unit: &Unit) -> String {
                 writeln!(out,"  spy_text v{d} = {{ text{d}, {} }};",text.len())
             }
             TextLen(d,v)=>writeln!(out,"  int v{d} = v{v}.n;"),
+            StorageWords(d,k,c,old)=>{
+                let h=old.map_or_else(||"0".into(),|x|format!("v{x}"));
+                writeln!(out,"  int v{d} = spy_rt_words({k},v{c},{h});")
+            }
+            RegionStorage(d,k,c,b,Some(h),_)=>writeln!(out,"  unsigned long long v{d} = spy_rt_region_grow(v{h},v{b},v{c},v{},{k});",b+3),
+            RegionStorage(d,_,c,b,None,_)=>writeln!(out,"  spy_storage header{d};\n  unsigned long long v{d} = spy_rt_region_new(&header{d},v{b},v{c},v{});",b+3),
             HandleValid(d,v)=>writeln!(out,"  int v{d} = v{v} != 0;"),
             TextValid(d,v)=>writeln!(out,"  int v{d} = v{v}.n >= 0;"),
             Aggregate(d, fields) => {
@@ -261,6 +283,13 @@ pub fn c11(unit: &Unit) -> String {
                 out, "  unsigned long long v{d} = ({}ULL << 32) | (unsigned)v{v};",
                 u8::from(*tag)
             ),
+            Payload(d,v,Type::Number(n)) => {
+                if n.signed(){
+                    writeln!(out,"  unsigned long long v{d} = (unsigned long long)((long long)(v{v} & 2147483647ULL) - (long long)(v{v} & 2147483648ULL));")
+                }else{
+                    writeln!(out,"  unsigned long long v{d} = (unsigned)v{v};")
+                }
+            }
             // Rebuild the signed word without an out-of-range unsigned-to-int cast.
             Payload(d, v, _) => writeln!(
                 out, "  int v{d} = (int)(v{v} & 2147483647ULL) + ((v{v} & 2147483648ULL) ? (-2147483647 - 1) : 0);"
@@ -271,12 +300,16 @@ pub fn c11(unit: &Unit) -> String {
             ),
             CheckedMath(d, op, a, b) => math_c(&mut out, *d, *op, *a, *b),
             Jz(v, id) if wide(v) => writeln!(out, "  if (!(v{v} >> 32)) goto b{id};"),
+            Const(d,0,Type::Handle(_))=>writeln!(out,"  unsigned long long v{d} = 0;"),
             Const(dst, x, _) => writeln!(out, "  int v{dst} = {x};"),
             Binary(dst, op, a, b) => writeln!(out, "  int v{dst} = v{a} {} v{b};", op.symbol()),
             Call(dst, name, args, _) => {
                 let args = args
                     .iter()
-                    .map(|s| format!("v{s}"))
+                    .map(|s| if crate::library::lookup(name).is_some() && unit.numbers.contains_key(s){
+                        // Reconstruct the signed cell without narrowing a high u32.
+                        format!("(int)(v{s} & 2147483647ULL) + ((v{s} & 2147483648ULL) ? (-2147483647 - 1) : 0)")
+                    }else{format!("v{s}")})
                     .collect::<Vec<_>>()
                     .join(", ");
                 writeln!(out, "  {} v{dst} = sp_{name}({args});", slot_ty(dst)).unwrap();
@@ -407,6 +440,17 @@ pub fn asm(unit: &Unit) -> String {
                 )
             }
             TextLen(d, v) => writeln!(out, "mov eax, {}\nmov {}, eax", mem(*v + 1), mem(*d)),
+            StorageWords(d,k,c,old)=>{
+                let h=old.map_or_else(||"0".into(),pair);
+                writeln!(out,"mov edi, {k}\nmov esi, {}\nmov rdx, {h}\ncall spy_rt_words\nmov {}, eax",mem(*c),mem(*d))
+            }
+            RegionStorage(d,k,c,b,old,_)=>{
+                // rbp is 16-byte aligned. Leave the handle pair untouched.
+                if let Some(h)=old{writeln!(out,"mov rdi, {}",pair(*h)).unwrap();}
+                else {writeln!(out,"lea rdi, [rbp - {}]",4*((d+9)&!1)).unwrap();}
+                let fun=if old.is_some(){"grow"}else{"new"};
+                writeln!(out,"mov rsi, {}\nmov edx, {}\nmov ecx, {}\nmov r8d, {}\nmov r9d, {k}\ncall spy_rt_region_{fun}\nmov {}, rax",pair(*b),mem(*b+2),mem(*c),mem(*b+3),pair(*d))
+            }
             HandleValid(d, v) => writeln!(
                 out,
                 "cmp {}, 0\nsetne al\nmovzx eax, al\nmov {}, eax",
@@ -529,9 +573,13 @@ pub fn asm(unit: &Unit) -> String {
                 "mov {}, {}\nmov eax, {}\nmov {}, eax",
                 mem(*d),
                 u8::from(*tag),
-                mem(*v),
+                mem(*v + usize::from(unit.numbers.contains_key(v))),
                 mem(*d + 1)
             ),
+            Payload(d, v, Type::Number(n)) => {
+                let op = if n.signed() { "movsxd rax" } else { "mov eax" };
+                writeln!(out, "{op}, {}\nmov {}, rax", mem(*v + 1), pair(*d))
+            }
             Payload(d, v, _) => writeln!(out, "mov eax, {}\nmov {}, eax", mem(*v + 1), mem(*d)),
             CheckedMath(d, op, a, b) => math_asm(&mut out, *d, *op, *a, *b),
             Get(d, r, i) => {
@@ -556,6 +604,7 @@ pub fn asm(unit: &Unit) -> String {
             Copy(d, v) | Set(d, v) if wide(d) => {
                 writeln!(out, "mov rax, {}\nmov {}, rax", pair(*v), pair(*d))
             }
+            Const(d,0,Type::Handle(_))=>writeln!(out,"mov {}, 0",pair(*d)),
             Const(dst, x, _) => writeln!(out, "mov {}, {x}", mem(*dst)),
             Binary(dst, op, a, b) => {
                 writeln!(out, "mov eax, {}", mem(*a)).unwrap();
@@ -706,7 +755,8 @@ fn arena_c(out: &mut String, d: Slot, b: Slot, c: Slot, p: Slot, n: Slot) -> std
 fn arena_asm(out: &mut String, d: Slot, b: Slot, c: Slot, p: Slot, n: Slot) -> std::fmt::Result {
     writeln!(
         out,
-        "mov {}, 0\nmov ecx, {}\nmov {}, ecx",
+        "mov {}, 0\nmov {}, 0\nmov ecx, {}\nmov {}, ecx",
+        pair(d),
         mem(d + 3),
         mem(n),
         mem(d + 2)

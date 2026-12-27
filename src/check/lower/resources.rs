@@ -8,24 +8,20 @@ pub(super) struct Owner {
     pub id: usize,
     pub value: Scalar,
     pub kind: Resource,
+    pub pool: Option<arena::Pool>,
     // Collection writes need var. File rights come from the open operation.
     writable: bool,
 }
 
 impl Owner {
     pub(super) fn method(self, method: &str) -> String {
-        let module = match self.kind {
-            Resource::Vec => "vec",
-            Resource::String => "string",
-            Resource::HashMap => "map",
-            Resource::File => "fs",
-        };
+        let module = self.kind.module();
         format!("__std_{module}_{method}")
     }
 }
 
 impl Lower<'_> {
-    fn resource_place(&mut self, at: Pos, kind: Resource) -> usize {
+    pub(super) fn resource_place(&mut self, at: Pos, kind: Resource) -> usize {
         let id = self.place(at, None, false, true, false);
         self.unit.places[id].resource = Some(kind);
         id
@@ -39,9 +35,18 @@ impl Lower<'_> {
     ) -> Checked<Option<Local>> {
         let mut owner = match &e.kind {
             ExprKind::Try(inner)
-                if let Some(call) = self.fallible(inner)
+                if let Some(mut call) = self.fallible(inner)
                     && call.kind != Type::Str =>
             {
+                if !matches!(inner.kind, ExprKind::New(..))
+                    && call.standard
+                    && let Some(Annotation::Scalar(Type::Handle(k))) = ty
+                    && let Type::Handle(original) = call.kind
+                    && !k.file()
+                    && k.module() == original.module()
+                {
+                    call.kind = Type::Handle(k);
+                }
                 let Local::Owner(o) = self.try_native(e.at, call, env)? else {
                     unreachable!()
                 };
@@ -49,36 +54,72 @@ impl Lower<'_> {
             }
             ExprKind::Move(n) if let Some(Local::Owner(old)) = env.get(n) => {
                 self.take_owner(*old, e.at)?;
-                Owner {
-                    id: self.resource_place(e.at, old.kind),
-                    ..*old
+                let id = self.resource_place(e.at, old.kind);
+                self.unit.places[id].arena = old.pool.map(|p| p.owner.id);
+                Owner { id, ..*old }
+            }
+            ExprKind::Call(name, args) if crate::library::lookup(name).is_none() => {
+                if self.fallible(e).is_some() {
+                    return Err(e.at.error("bind a new owner with try or match"));
                 }
+                let expected = if let Some(Annotation::Scalar(t)) = ty {
+                    Some(t)
+                } else {
+                    None
+                };
+                let key = if self.transfer_generic(name) {
+                    self.transfer_target(e.at, name, args, env, expected)?
+                } else {
+                    name.clone()
+                };
+                let Some(Type::Handle(kind)) = self.signatures.get(&key).map(|s| s.result.kind)
+                else {
+                    return Ok(None);
+                };
+                let (value, _) = self.call(e.at, &key, args, env)?;
+                let Local::Owner(o) = self.open_owner(e.at, value, kind, mutable, None) else {
+                    unreachable!()
+                };
+                o
             }
             ExprKind::Name(n) if matches!(env.get(n), Some(Local::Owner(_))) => {
                 return Err(e.at.error("linear owner requires move"));
             }
             _ => return Ok(None),
         };
-        if ty.is_some_and(|t| t != Annotation::Scalar(Type::Handle(owner.kind))) {
+        if ty.is_some_and(|t| {
+            t != Annotation::Scalar(Type::Handle(owner.kind))
+                && !(owner.kind.file() && t == Annotation::File)
+        }) {
             return Err(e.at.error("owner type does not match binding"));
         }
-        if owner.kind != Resource::File {
+        if !owner.kind.file() {
             owner.writable = mutable;
         }
         Ok(Some(Local::Owner(owner)))
     }
 
-    pub(super) fn open_native(&mut self, at: Pos, value: Scalar, symbol: &str) -> Local {
-        if let Type::Handle(kind) = value.declared.kind {
-            Local::Owner(Owner {
-                id: self.resource_place(at, kind),
-                value,
-                kind,
-                writable: symbol == "__std_fs_create_new",
-            })
-        } else {
-            Local::Scalar(value)
-        }
+    pub(super) fn open_owner(
+        &mut self,
+        at: Pos,
+        value: Scalar,
+        kind: Resource,
+        mutable: bool,
+        pool: Option<arena::Pool>,
+    ) -> Local {
+        let id = self.resource_place(at, kind);
+        self.unit.places[id].arena = pool.map(|p| p.owner.id);
+        Local::Owner(Owner {
+            id,
+            value,
+            kind,
+            pool,
+            writable: if kind.file() {
+                kind == Resource::Writer
+            } else {
+                mutable
+            },
+        })
     }
 
     pub(super) fn check_iteration(&self, id: usize, at: Pos) -> Checked<()> {
@@ -88,7 +129,7 @@ impl Lower<'_> {
         Ok(())
     }
 
-    fn take_owner(&mut self, owner: Owner, at: Pos) -> Checked<()> {
+    pub(super) fn take_owner(&mut self, owner: Owner, at: Pos) -> Checked<()> {
         self.check_iteration(owner.id, at)?;
         let event = if self.cleaning {
             Event::Finish(owner.id)
@@ -116,8 +157,16 @@ impl Lower<'_> {
         let Some(Local::Owner(owner)) = env.get(n) else {
             return Err(arg.at.error("expected a collection or file owner"));
         };
-        if owner.kind != expected {
-            return Err(arg.at.error(format!("expected {expected:?} owner")));
+        if owner.kind != expected && !(owner.kind.file() && expected.file()) {
+            return Err(arg.at.error(format!(
+                "expected {} owner",
+                match expected {
+                    Resource::Vec(_) => "Vec",
+                    Resource::HashMap(..) => "HashMap",
+                    Resource::String => "String",
+                    _ => "File",
+                }
+            )));
         }
         if consume {
             self.take_owner(*owner, arg.at)?;
@@ -127,11 +176,21 @@ impl Lower<'_> {
             let shared = (expected == Resource::String && operation == "write_string")
                 || matches!(
                     operation,
-                    "get" | "len" | "capacity" | "view" | "byte_at" | "equal" | "key_at"
+                    "contains"
+                        | "contains_key"
+                        | "value_at"
+                        | "starts_with"
+                        | "get"
+                        | "len"
+                        | "capacity"
+                        | "view"
+                        | "byte_at"
+                        | "equal"
+                        | "key_at"
                 );
             if !shared {
                 self.check_iteration(owner.id, arg.at)?;
-                if expected == Resource::File {
+                if expected.file() {
                     if owner.writable != matches!(operation, "write" | "write_string") {
                         return Err(arg.at.error("file mode does not permit this operation"));
                     }
@@ -162,8 +221,13 @@ impl Lower<'_> {
             let (limit, fetch) = match name.as_str() {
                 "__iter_items" => ("__std_vec_len", "__std_vec_get"),
                 "__iter_bytes" => ("__std_string_len", "__std_string_byte_at"),
+                "__iter_values" => ("__std_map_capacity", "__std_map_value_at"),
                 "__iter_keys" => ("__std_map_capacity", "__std_map_key_at"),
-                _ => return Err(e.at.error("expected vec.items, string.bytes or map.keys")),
+                _ => {
+                    return Err(e
+                        .at
+                        .error("expected vec.items, string.bytes, map.keys or map.values"));
+                }
             };
             let (end, _) = self.call(e.at, limit, args, env)?;
             let Local::Owner(owner) = env[named(&args[0])?] else {
@@ -181,14 +245,19 @@ impl Lower<'_> {
         fetch: &str,
         i: Slot,
         next: usize,
-    ) -> Scalar {
+    ) -> Checked<Scalar> {
         self.push(at, Inst::Life(Event::Read(owner.id)));
-        let option = self.emit(at, Range::full(Type::Option(Atom::I32)), |d| {
+        let sig = self.signatures[fetch].specialize(at, fetch, owner.kind)?;
+        let Type::Option(item) = sig.result.kind else {
+            unreachable!()
+        };
+        let option = self.emit(at, sig.result, |d| {
             Inst::Call(d, fetch.into(), vec![owner.value.slot, i], vec![at, at])
         });
+        self.unit.native_calls.insert(option.slot, sig);
         self.push(at, Inst::Jz(option.slot, next));
-        self.emit(at, Range::full(Type::I32), |d| {
-            Inst::Payload(d, option.slot, Type::I32)
-        })
+        Ok(self.emit(at, Range::full(item.ty()), |d| {
+            Inst::Payload(d, option.slot, item.ty())
+        }))
     }
 }

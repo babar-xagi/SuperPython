@@ -1,0 +1,49 @@
+import std.vec
+import std.map
+
+def reverse[T](items: Vec[T]) -> Vec[T] effects():
+    vec.reverse(items)
+    return move items
+
+def lookup[K, V](table: HashMap[K, V], key: K) -> Option[V] effects(free):
+    defer release(move table)
+    return map.get(table, key)
+
+def flags(heap: Allocator) -> Result[Vec[bool], AllocError] effects(alloc):
+    let data: Vec[bool] = try vec.new(heap, 2)
+    return ok(move data)
+
+def calculate() -> Result[i32, Error] effects(alloc, free):
+    let heap = system_allocator(4)
+    var data = try flags(heap)
+    # A failed insertion must also consume the owner before returning.
+    match vec.push(data, True):
+        case err(problem):
+            release(move data)
+            return err(problem)
+        case ok(_):
+            pass
+    let reversed = reverse(move data)
+    defer release(move reversed)
+    var scores = try map.new[bool, u32](heap, 2)
+    for flag in vec.items(reversed):
+        match map.put(scores, flag, 42):
+            case ok(_):
+                pass
+            case err(problem):
+                release(move scores)
+                return err(problem)
+    match lookup(move scores, True):
+        case some(value):
+            if value == 42:
+                return ok(42)
+            return ok(0)
+        case none():
+            return err(Bounds)
+
+def main() -> i32:
+    match calculate():
+        case ok(n):
+            return n
+        case err(_):
+            return 1

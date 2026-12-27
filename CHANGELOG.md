@@ -1,5 +1,12 @@
 # 📝 Changelog
 
+## Rust milestone 9 · Generic collections, transfers and allocator integration
+
+- Added [generic collections](doc/user/generic-collections.md) over `bool`, `i8`, `u8`, `i16`, `u16`, `i32` and `u32`. The original constructor defaults remain valid. Added matching scalar success payloads and typed iteration.
+- Implemented move-only collection and file parameters, returns and concrete fallible owner factories. `Reader` and `Writer` are reserved mode-specific types. The checker rejects stranded arguments, consumed receivers and region escapes.
+- Integrated vectors, strings and maps with arenas and custom placement. Added bounded clear, reverse, removal, membership, prefix tests and map value iteration.
+- Added [implementation notes](doc/developer/generic-collections.md), [CLI tests](tests/native/generic_collections.rs), region rollback checks in the C harness and three runnable examples.
+
 ## Rust milestone 8 · Collections, iterators and file handles
 
 - Added [`Vec[i32]`, `String` and `HashMap[i32, i32]`](doc/user/collections.md) with explicit allocator limits, fallible growth, bounded mutations and shared iteration. `Vec`, `String`, `HashMap` and `File` are now reserved binding names.

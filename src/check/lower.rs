@@ -9,7 +9,9 @@ mod numbers;
 mod records;
 mod references;
 mod resources;
+mod specialize;
 mod tagged;
+mod transfer;
 
 #[derive(Clone, Copy)]
 struct Scalar {
@@ -68,6 +70,7 @@ struct Lower<'a> {
     cleanups: Vec<(Expr, Env)>,
     cleaning: bool,
     iterating: Vec<usize>,
+    pool_origins: HashMap<Slot, arena::Pool>,
     roots: HashMap<Slot, usize>,
 }
 
@@ -83,6 +86,7 @@ pub(super) fn function(
         inputs: HashMap::new(),
         signatures,
         unit: Unit {
+            native_calls: HashMap::new(),
             handles: HashSet::new(),
             numbers: HashMap::new(),
             origins: sig.origins.iter().map(|i| f.params[*i].0.clone()).collect(),
@@ -110,12 +114,15 @@ pub(super) fn function(
         cleanups: Vec::new(),
         cleaning: false,
         iterating: Vec::new(),
+        pool_origins: HashMap::new(),
         roots: HashMap::new(),
     };
     let mut env = Env::new();
     for (i, (name, range)) in sig.params.iter().enumerate() {
         let arg = lower.emit(f.at, *range, |dst| Inst::Arg(dst, i));
-        let local = if range.kind.memory() {
+        let local = if let Type::Handle(kind) = range.kind {
+            lower.open_owner(f.at, arg, kind, true, None)
+        } else if range.kind.memory() {
             let seq = lower.external(f.at, arg, true, None)?;
             lower.inputs.insert(seq.id, i);
             Local::Sequence(seq)
@@ -241,13 +248,20 @@ impl Lower<'_> {
             {
                 self.aggregate(at, name, args, env, expected)
             }
+            ExprKind::Call(name, args) if self.transfer_generic(name) => {
+                let key = self.transfer_target(at, name, args, env, expected)?;
+                if matches!(self.signatures[&key].result.kind, Type::Handle(_)) {
+                    return Err(at.error("bind a returned owner before using it"));
+                }
+                Ok(self.call(at, &key, args, env)?.0)
+            }
             ExprKind::Call(name, args) if self.catalog.generics.contains_key(name) => {
                 self.generic(at, name, args, env, expected)
             }
             ExprKind::Call(name, _) if name == crate::library::SLICE => {
                 Err(at.error("use match or try with text.slice"))
             }
-            ExprKind::Call(..) if self.fallible(e).is_some() => {
+            ExprKind::New(..) | ExprKind::Call(..) if self.fallible(e).is_some() => {
                 Err(at.error("bind a new owner with try or match"))
             }
             ExprKind::Try(inner) if let Some(call) = self.fallible(inner) => {
@@ -309,7 +323,7 @@ impl Lower<'_> {
                 };
                 if let ExprKind::Name(n) = &arg.kind
                     && let Some(Local::Owner(o)) = env.get(n)
-                    && o.kind != Resource::File
+                    && !o.kind.file()
                 {
                     return Ok(self.call(at, &o.method("len"), args, env)?.0);
                 }
@@ -344,11 +358,9 @@ impl Lower<'_> {
                 if name == "system_allocator" {
                     return self.allocator(at, args, env);
                 }
-                if self
-                    .signatures
-                    .get(name)
-                    .is_some_and(|s| s.result.kind.memory())
-                {
+                if self.signatures.get(name).is_some_and(|s| {
+                    s.result.kind.memory() || matches!(s.result.kind, Type::Handle(_))
+                }) {
                     return Err(at.error("bind a returned owner or view before using it"));
                 }
                 Ok(self.call(at, name, args, env)?.0)
@@ -583,7 +595,7 @@ impl Lower<'_> {
         self.push(at, Inst::Jz(test.slot, done));
         let item = if let Some((owner, fetch)) = iterator {
             self.iterating.push(owner.id);
-            self.next_item(at, owner, fetch, index.slot, next)
+            self.next_item(at, owner, fetch, index.slot, next)?
         } else {
             index
         };

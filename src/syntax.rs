@@ -25,15 +25,16 @@ pub type Checked<T> = Result<T, Diagnostic>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resource {
-    Vec,
+    Vec(Atom),
     String,
-    HashMap,
+    HashMap(Atom, Atom),
     File,
+    Writer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
-    // Only standard library signatures can carry opaque native words.
+    // Linear transport words are never ordinary source scalars.
     Handle(Resource),
     Number(crate::numeric::Number),
     Str,
@@ -53,6 +54,7 @@ pub enum Type {
 /// category code even after propagation into Error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Atom {
+    Integer(crate::numeric::Number),
     I32,
     Bool,
     Overflow,
@@ -90,6 +92,7 @@ impl Atom {
         match self {
             Self::I32 => Type::I32,
             Self::Bool => Type::Bool,
+            Self::Integer(n) => Type::Number(n),
             _ => Type::Fault(self),
         }
     }
@@ -212,6 +215,7 @@ pub struct Expr {
 }
 #[derive(Clone)]
 pub enum ExprKind {
+    New(Resource, String, Vec<Expr>),
     Field(Box<Expr>, String),
     Move(String),
     Int(i128),
@@ -247,6 +251,7 @@ pub struct Contract {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Annotation {
+    File,
     Arena,
     Scalar(Type),
     Array(Type, usize),
@@ -289,6 +294,7 @@ pub enum Statement {
 }
 pub struct Function {
     pub on_demand: bool,
+    pub failure: Option<Atom>,
     pub borrows: Option<Vec<String>>,
     pub effects: Option<Effects>,
     pub public: bool,
@@ -327,5 +333,35 @@ pub struct Layout {
 impl Layout {
     pub fn owns_storage(&self) -> bool {
         self.members.iter().any(|(_, t)| *t == Some(Type::Buffer))
+    }
+}
+
+impl Resource {
+    pub fn file(self) -> bool {
+        matches!(self, Self::File | Self::Writer)
+    }
+    pub fn module(self) -> &'static str {
+        match self {
+            Self::Vec(_) => "vec",
+            Self::HashMap(..) => "map",
+            Self::String => "string",
+            Self::File | Self::Writer => "fs",
+        }
+    }
+}
+
+impl std::fmt::Display for Resource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let cell = |a: Atom| match a {
+            Atom::Integer(n) => format!("{n:?}").to_lowercase(),
+            _ => format!("{a:?}").to_lowercase(),
+        };
+        match *self {
+            Self::Vec(t) => write!(f, "Vec[{}]", cell(t)),
+            Self::HashMap(k, v) => write!(f, "HashMap[{}, {}]", cell(k), cell(v)),
+            Self::String => f.write_str("String"),
+            Self::File => f.write_str("Reader"),
+            Self::Writer => f.write_str("Writer"),
+        }
     }
 }

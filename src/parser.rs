@@ -150,6 +150,8 @@ impl<'s> Parser<'s> {
                 | "HashMap"
                 | "String"
                 | "File"
+                | "Reader"
+                | "Writer"
                 | "unit"
                 | "Result"
                 | "Option"
@@ -194,7 +196,53 @@ impl<'s> Parser<'s> {
         self.index += 1;
         Ok(a)
     }
+    // Collections and scalar success tags share one 32-bit cell ABI.
+    // Arrays and views still have their own narrower element domain.
+    fn cell(&mut self) -> Checked<Atom> {
+        if let Some(&t) = self.params.get(self.current().text) {
+            self.index += 1;
+            self.scalar_payload = true;
+            return Ok(t);
+        }
+        if let Some(n) = Number::named(self.current().text) {
+            if !n.fits_cell() {
+                return Err(self
+                    .current()
+                    .at
+                    .error("collection or tagged payload must fit a 32-bit integer cell"));
+            }
+            self.index += 1;
+            return Ok(Atom::Integer(n));
+        }
+        self.atom(false)
+    }
+    fn collection(&mut self, map: bool) -> Checked<Resource> {
+        self.expect("[")?;
+        let first = self.cell()?;
+        let kind = if map {
+            self.expect(",")?;
+            Resource::HashMap(first, self.cell()?)
+        } else {
+            Resource::Vec(first)
+        };
+        self.expect("]")?;
+        Ok(kind)
+    }
     fn ty(&mut self) -> Checked<Type> {
+        let map = self.take("HashMap");
+        if map || self.take("Vec") {
+            return self.collection(map).map(Type::Handle);
+        }
+        if self.take("String") {
+            return Ok(Type::Handle(Resource::String));
+        }
+        if self.take("Reader") {
+            return Ok(Type::Handle(Resource::File));
+        }
+        if self.take("Writer") {
+            return Ok(Type::Handle(Resource::Writer));
+        }
+
         if let Some(atom) = self.params.get(self.current().text) {
             self.index += 1;
             return Ok(self.extra.unwrap_or_else(|| atom.ty()));
@@ -228,7 +276,7 @@ impl<'s> Parser<'s> {
         let result = self.take("Result");
         if result || self.take("Option") {
             self.expect("[")?;
-            let payload = self.atom(false)?;
+            let payload = self.cell()?;
             let ty = if result {
                 self.expect(",")?;
                 Type::Result(payload, self.atom(true)?)
@@ -279,7 +327,31 @@ impl<'s> Parser<'s> {
         }
         self.expect(")")?;
         self.expect("->")?;
-        let result = self.ty()?;
+        // An owner-returning factory has one error category, represented
+        // by a zero handle. Its success word must be consumed immediately.
+        let (result, failure) = if self.current().text == "Result"
+            && self.tokens.get(self.index + 2).is_some_and(|t| {
+                matches!(t.text, "Vec" | "HashMap" | "String" | "Reader" | "Writer")
+            }) {
+            self.expect("Result")?;
+            self.expect("[")?;
+            let Type::Handle(k) = self.ty()? else {
+                unreachable!()
+            };
+            self.expect(",")?;
+            let fault = if k.file() {
+                Atom::IoError
+            } else {
+                Atom::AllocError
+            };
+            if self.atom(true)? != fault {
+                return Err(at.error(format!("owner factory requires {fault:?}")));
+            }
+            self.expect("]")?;
+            (Type::Handle(k), Some(fault))
+        } else {
+            (self.ty()?, None)
+        };
         if params
             .iter()
             .map(|p| p.1)
@@ -360,6 +432,7 @@ impl<'s> Parser<'s> {
             });
         }
         Ok(Function {
+            failure,
             on_demand: self.extra.is_some(),
             borrows,
             effects,
@@ -374,26 +447,9 @@ impl<'s> Parser<'s> {
     }
 
     fn annotation(&mut self) -> Checked<Annotation> {
-        // Owners stay local until interprocedural transfer contracts exist.
-        let kind = match self.current().text {
-            "Vec" => Some(Resource::Vec),
-            "String" => Some(Resource::String),
-            "HashMap" => Some(Resource::HashMap),
-            "File" => Some(Resource::File),
-            _ => None,
-        };
-        if let Some(kind) = kind {
-            self.index += 1;
-            if matches!(kind, Resource::Vec | Resource::HashMap) {
-                self.expect("[")?;
-                self.expect("i32")?;
-                if kind == Resource::HashMap {
-                    self.expect(",")?;
-                    self.expect("i32")?;
-                }
-                self.expect("]")?;
-            }
-            return Ok(Annotation::Scalar(Type::Handle(kind)));
+        // File is a local convenience annotation. Signatures retain mode.
+        if self.take("File") {
+            return Ok(Annotation::File);
         }
         if self.take("Arena") {
             return Ok(Annotation::Arena);
@@ -711,6 +767,13 @@ impl<'s> Parser<'s> {
             {
                 return Err(at.error(format!("unknown module function {path}")));
             }
+            let typed = if self.current().text == "["
+                && matches!(symbol.as_deref(), Some("__std_vec_new" | "__std_map_new"))
+            {
+                Some(self.collection(symbol.as_deref() == Some("__std_map_new"))?)
+            } else {
+                None
+            };
             let mut name = path.clone();
             if let Some(base) = &symbol
                 && self.catalog.constructors.contains_key(base)
@@ -746,7 +809,13 @@ impl<'s> Parser<'s> {
                         return Err(at.error("unknown module allocator policy"));
                     }
                 }
-                ExprKind::Call(name, args)
+                if let Some(kind) = typed {
+                    ExprKind::New(kind, name, args)
+                } else {
+                    ExprKind::Call(name, args)
+                }
+            } else if typed.is_some() {
+                return Err(at.error("typed constructor needs arguments"));
             } else if self.take("[") {
                 // Missing half-open endpoints mean zero and the length of
                 // the same named sequence. Neither default re-evaluates it.

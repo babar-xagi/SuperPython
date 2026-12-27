@@ -30,9 +30,9 @@ const IO_RESULT: Type = Type::Result(Atom::I32, Atom::IoError);
 const DEST: Type = Type::View(Atom::I32, true);
 const SOURCE: Type = Type::View(Atom::I32, false);
 use Type::{I32, Str};
-const VEC: Type = Type::Handle(Resource::Vec);
+const VEC: Type = Type::Handle(Resource::Vec(Atom::I32));
 const STRING: Type = Type::Handle(Resource::String);
-const MAP: Type = Type::Handle(Resource::HashMap);
+const MAP: Type = Type::Handle(Resource::HashMap(Atom::I32, Atom::I32));
 const FILE: Type = Type::Handle(Resource::File);
 const BOUNDED: Type = Type::Result(Atom::I32, Atom::Bounds);
 const GROW: Type = Type::Result(Atom::I32, Atom::AllocError);
@@ -42,6 +42,7 @@ const ITEM: Type = Type::Option(Atom::I32);
 pub const ITERATORS: &[(&str, &str, &str)] = &[
     ("vec", "items", "__iter_items"),
     ("map", "keys", "__iter_keys"),
+    ("map", "values", "__iter_values"),
     ("string", "bytes", "__iter_bytes"),
 ];
 
@@ -60,6 +61,10 @@ const fn native(
 }
 pub const FUNCTIONS: &[Function] = &[
     native("vec", "new", &[Type::Allocator, I32], VEC),
+    native("vec", "contains", &[VEC, I32], Type::Bool),
+    native("vec", "clear", &[VEC], Type::Unit),
+    native("vec", "reverse", &[VEC], Type::Unit),
+    native("vec", "remove", &[VEC, I32], ITEM),
     native("vec", "len", &[VEC], I32),
     native("vec", "capacity", &[VEC], I32),
     native("vec", "reserve", &[VEC, I32], GROW),
@@ -70,6 +75,8 @@ pub const FUNCTIONS: &[Function] = &[
     native("vec", "view", &[VEC], SOURCE),
     native("vec", "release", &[VEC], Type::Unit),
     native("string", "new", &[Type::Allocator, I32], STRING),
+    native("string", "clear", &[STRING], Type::Unit),
+    native("string", "starts_with", &[STRING, Str], Type::Bool),
     native("string", "len", &[STRING], I32),
     native("string", "capacity", &[STRING], I32),
     native("string", "reserve", &[STRING, I32], GROW),
@@ -78,6 +85,9 @@ pub const FUNCTIONS: &[Function] = &[
     native("string", "equal", &[STRING, Str], Type::Bool),
     native("string", "release", &[STRING], Type::Unit),
     native("map", "new", &[Type::Allocator, I32], MAP),
+    native("map", "contains_key", &[MAP, I32], Type::Bool),
+    native("map", "value_at", &[MAP, I32], ITEM),
+    native("map", "clear", &[MAP], Type::Unit),
     native("map", "len", &[MAP], I32),
     native("map", "capacity", &[MAP], I32),
     native("map", "reserve", &[MAP, I32], GROW),
@@ -89,7 +99,7 @@ pub const FUNCTIONS: &[Function] = &[
     native("io", "write_string", &[STRING], IO_RESULT),
     native("fs", "write_string", &[FILE, STRING], IO_RESULT),
     native("fs", "open_read", &[Str], FILE),
-    native("fs", "create_new", &[Str], FILE),
+    native("fs", "create_new", &[Str], Type::Handle(Resource::Writer)),
     native("fs", "read_into", &[FILE, DEST], IO_RESULT),
     native("fs", "write", &[FILE, Str], IO_RESULT),
     native("fs", "close", &[FILE], IO_RESULT),

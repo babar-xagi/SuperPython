@@ -103,12 +103,12 @@ An annotation, parameter, result or typed operand can constrain a literal. Uncon
 
 The compiler must establish that integer `+`, `-` and `*` fit their type. For example, `let x: u8 = 255` followed by `let y = x + 1` fails. Narrow the input with a guard before the operation. Floating-point `/` is supported. NaN compares unequal even to itself. See [numbers.spy](../../examples/numbers.spy).
 
-The extra numeric types currently work as individual locals, parameters and results. Arrays, view elements and standard tagged payloads retain their earlier domains. Integer range contracts and named `checked_*` helpers currently target `i32`. No implicit numeric casts are inserted.
+The extra numeric types currently work as individual locals, parameters and results. Arrays and views retain their earlier domains. [Collections and standard success payloads](generic-collections.md) also support signed and unsigned 8-bit and 16-bit numbers and `u32`. Integer range contracts and named `checked_*` helpers currently target `i32`. No implicit numeric casts are inserted.
 
 ## 🧬 Nested data and generic calls
 
 - [nested.spy](../../examples/nested.spy) packs a generic pair into a sample and the sample into an enum. Reading `sample.point.y` and updating `copy.point.y` use checked field paths. The layout has four cells including the tag. Nested owners, recursive layouts and larger layouts are rejected.
-- [select.spy](../../examples/select.spy) uses a single type parameter as a complete value. This form also accepts the new numeric types and `str`. Generic functions can consume or produce `Option[T]` or `Result[T, E]` with the existing scalar payload restrictions. Generic data types and two-parameter substitutions retain the `i32` and `bool` domain.
+- [select.spy](../../examples/select.spy) uses a single type parameter as a complete value. This form also accepts the new numeric types and `str`. Generic functions can consume or produce `Option[T]` or `Result[T, E]` with the existing scalar payload restrictions. Generic inline data types retain the `i32` and `bool` domain. [Collection signatures](generic-collections.md) support two independent cell types.
 
 ## 🔎 Inspect the result
 

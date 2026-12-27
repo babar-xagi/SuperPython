@@ -115,7 +115,14 @@ pub fn build(units: &[Unit], root: &Path, backend: &str, target: &str) -> io::Re
     };
     let text = needs("text");
     let io = needs("io") || needs("fs");
-    let collections = needs("vec") || needs("map") || needs("string");
+    let collections = needs("vec")
+        || needs("map")
+        || needs("string")
+        || units.iter().any(|u| {
+            u.code
+                .iter()
+                .any(|i| matches!(i, crate::check::Inst::RegionStorage(..)))
+        });
     let compiler = if backend == "opt" || text || io || collections {
         let mut flags = if arm { cross.to_vec() } else { Vec::new() };
         flags.extend([

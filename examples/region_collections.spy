@@ -1,0 +1,37 @@
+import std.vec
+import std.map
+import std.string
+
+# Leave the first word unused. Placement is checked on every request.
+def place(used: i32, capacity: i32, count: i32) -> i32 effects():
+    if used == 0:
+        return 1
+    return used
+
+def work() -> Result[i32, Error] effects(alloc, free):
+    var memory = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let pool = custom_allocator(edit(memory), place)
+    defer release(move pool)
+    var data = try vec.new[u8](pool, 1)
+    defer release(move data)
+    let n = try vec.push(data, 42)
+    let room = try vec.reserve(data, 3)
+    var table: HashMap[u8, bool] = try map.new(pool, 2)
+    defer release(move table)
+    for byte in vec.items(data):
+        let size = try map.put(table, byte, True)
+    var text = try string.new(pool, 4)
+    defer release(move text)
+    let bytes = try string.append(text, "🐍")
+    if arena_used(pool) == 12:
+        if map.contains_key(table, 42):
+            if string.starts_with(text, "🐍"):
+                return ok(42)
+    return ok(0)
+
+def main() -> i32:
+    match work():
+        case ok(answer):
+            return answer
+        case err(_):
+            return 1

@@ -7,22 +7,33 @@ pub(super) struct Native<'a> {
     symbol: &'a str,
     args: &'a [Expr],
     pub kind: Type,
+    pub standard: bool,
     error: Atom,
 }
 
 impl Lower<'_> {
     pub(super) fn fallible<'a>(&self, e: &'a Expr) -> Option<Native<'a>> {
-        let ExprKind::Call(symbol, args) = &e.kind else {
-            return None;
+        let (symbol, args, kind) = match &e.kind {
+            ExprKind::New(k, s, a) => (s, a, Type::Handle(*k)),
+            ExprKind::Call(s, a)
+                if crate::library::lookup(s).is_some()
+                    || self
+                        .signatures
+                        .get(s)
+                        .is_some_and(|sig| sig.failure.is_some()) =>
+            {
+                (s, a, self.signatures.get(s)?.result.kind)
+            }
+            _ => return None,
         };
-        let kind = self.signatures.get(symbol)?.result.kind;
         let error = match kind {
-            Type::Handle(Resource::File) => Atom::IoError,
+            Type::Handle(Resource::File | Resource::Writer) => Atom::IoError,
             Type::Handle(_) => Atom::AllocError,
             Type::Str if symbol == crate::library::SLICE => Atom::Bounds,
             _ => return None,
         };
         Some(Native {
+            standard: crate::library::lookup(symbol).is_some(),
             symbol,
             args,
             kind,
@@ -30,8 +41,38 @@ impl Lower<'_> {
         })
     }
 
+    fn open_native(&mut self, at: Pos, value: Scalar) -> Local {
+        if let Type::Handle(k) = value.declared.kind {
+            self.open_owner(
+                at,
+                value,
+                k,
+                false,
+                self.pool_origins.get(&value.slot).copied(),
+            )
+        } else {
+            Local::Scalar(value)
+        }
+    }
+
     fn native_branch(&mut self, at: Pos, call: &Native, env: &Env, fail: usize) -> Checked<Scalar> {
-        let (value, _) = self.call(at, call.symbol, call.args, env)?;
+        let value = if call.standard
+            && let Type::Handle(k) = call.kind
+            && !k.file()
+            && let [
+                Expr {
+                    kind: ExprKind::Name(n),
+                    ..
+                },
+                cap,
+            ] = call.args
+            && let Some(Local::Arena(pool)) = env.get(n)
+        {
+            self.collection_storage(at, k, *pool, cap, env, None)?
+        } else {
+            self.call_typed(at, call.symbol, call.args, env, Some(call.kind))?
+                .0
+        };
         let valid = self.emit(at, Range::full(Type::Bool), |d| {
             if call.kind == Type::Str {
                 Inst::TextValid(d, value.slot)
@@ -45,7 +86,8 @@ impl Lower<'_> {
 
     pub(super) fn try_native(&mut self, at: Pos, call: Native, env: &Env) -> Checked<Local> {
         let ty = self.unit.result;
-        if !matches!(ty,Type::Result(_,target) if call.error.propagates_to(target)) {
+        let factory = self.signatures[&self.unit.name].failure == Some(call.error);
+        if !factory && !matches!(ty,Type::Result(_,target) if call.error.propagates_to(target)) {
             return Err(at.error(format!(
                 "try requires a Result with {:?} or Error",
                 call.error
@@ -56,12 +98,16 @@ impl Lower<'_> {
         let value = self.native_branch(at, &call, env, fail)?;
         self.push(at, Inst::Jump(done));
         self.push(at, Inst::Label(fail));
-        let err = self.constant(at, call.error.ty(), call.error.code().unwrap());
-        let result = self.pack(at, ty, false, err.slot);
+        let result = if factory {
+            self.constant(at, ty, 0)
+        } else {
+            let err = self.constant(at, call.error.ty(), call.error.code().unwrap());
+            self.pack(at, ty, false, err.slot)
+        };
         self.cleanup(0)?;
         self.push(at, Inst::Ret(result.slot));
         self.push(at, Inst::Label(done));
-        Ok(self.open_native(at, value, call.symbol))
+        Ok(self.open_native(at, value))
     }
 
     pub(super) fn match_native(
@@ -83,7 +129,7 @@ impl Lower<'_> {
         let mut yes = env.clone();
         if let Some(n) = &ok.binding {
             fresh(env, n, ok.at)?;
-            yes.insert(n.clone(), self.open_native(ok.at, value, call.symbol));
+            yes.insert(n.clone(), self.open_native(ok.at, value));
         } else if call.kind != Type::Str {
             return Err(ok.at.error("cannot discard a linear owner"));
         }

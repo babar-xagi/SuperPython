@@ -28,12 +28,22 @@ impl Lower<'_> {
         let [arg] = args else {
             return Err(at.error(format!("{name} expects one payload")));
         };
-        let v = self.expr(arg, env)?;
+        let hint = match (name, expected) {
+            ("some", Some(Type::Option(a))) | ("ok", Some(Type::Result(a, _))) => Some(a.ty()),
+            _ => None,
+        };
+        let v = self.expected(arg, env, hint)?;
         let kind = v.declared.kind;
         let ty = match (name, expected) {
+            ("some", _)
+                if let Type::Number(n) = kind
+                    && n.fits_cell() =>
+            {
+                Type::Option(Atom::Integer(n))
+            }
             ("some", _) => Type::Option(
                 kind.primitive()
-                    .ok_or_else(|| arg.at.error("some expects i32 or bool"))?,
+                    .ok_or_else(|| arg.at.error("some expects a 32-bit cell payload"))?,
             ),
             ("ok", Some(ty @ Type::Result(t, _))) if kind == t.ty() => ty,
             ("err", Some(ty @ Type::Result(_, err)))
@@ -98,8 +108,11 @@ impl Lower<'_> {
             return Err(at.error("try requires Result, use match for Option"));
         };
         let result = self.unit.result;
-        let Type::Result(_, target) = result else {
-            return Err(at.error("try requires a function returning Result"));
+        let target = match result {
+            Type::Result(_, target) => target,
+            _ => self.signatures[&self.unit.name]
+                .failure
+                .ok_or_else(|| at.error("try requires a function returning Result"))?,
         };
         if !error.propagates_to(target) {
             return Err(at.error(format!("cannot propagate {error:?} into {target:?}")));
@@ -111,8 +124,12 @@ impl Lower<'_> {
         self.push(at, Inst::Jz(value.slot, fail));
         self.push(at, Inst::Jump(success));
         self.push(at, Inst::Label(fail));
-        let payload = self.payload(at, value.slot, error);
-        let forwarded = self.pack(at, result, false, payload.slot);
+        let forwarded = if matches!(result, Type::Handle(_)) {
+            self.constant(at, result, 0)
+        } else {
+            let payload = self.payload(at, value.slot, error);
+            self.pack(at, result, false, payload.slot)
+        };
         self.cleanup(0)?;
         self.push(at, Inst::Ret(forwarded.slot));
         self.push(at, Inst::Label(success));

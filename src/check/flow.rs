@@ -230,6 +230,13 @@ pub(super) fn verify(
                     high: i32::MAX.into(),
                 }
             }
+            StorageWords(d, ..) => s[*d] = Range::full(Type::I32),
+            RegionStorage(d, _, _, _, _, kind) => {
+                s[*d] = Range::full(*kind);
+                if kind.tagged() {
+                    s[*d + 1] = Range::full(Type::I32);
+                }
+            }
             HandleValid(d, _) | TextValid(d, _) => s[*d] = Range::full(Type::Bool),
             Aggregate(d, fields) => {
                 s[*d] = Range::full(unit.data[d]);
@@ -394,7 +401,7 @@ pub(super) fn verify(
                 }
             }
             Call(d, name, args, sites) => {
-                let callee = &signatures[name];
+                let callee = unit.native_calls.get(d).unwrap_or(&signatures[name]);
                 for ((slot, pos), (param, expected)) in args.iter().zip(sites).zip(&callee.params) {
                     let actual = s[*slot];
                     if !actual.fits(*expected) {

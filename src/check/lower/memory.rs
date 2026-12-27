@@ -312,6 +312,17 @@ impl Lower<'_> {
         args: &[Expr],
         env: &Env,
     ) -> Checked<(Scalar, Vec<usize>)> {
+        self.call_typed(at, name, args, env, None)
+    }
+
+    pub(super) fn call_typed(
+        &mut self,
+        at: Pos,
+        name: &str,
+        args: &[Expr],
+        env: &Env,
+        result: Option<Type>,
+    ) -> Checked<(Scalar, Vec<usize>)> {
         let sig = self
             .signatures
             .get(name)
@@ -320,14 +331,57 @@ impl Lower<'_> {
         if sig.params.len() != args.len() {
             return Err(at.error("incorrect arguments"));
         }
+        let library = crate::library::lookup(name);
+        let owner = match args.first().map(|a| &a.kind) {
+            Some(ExprKind::Name(n) | ExprKind::Move(n))
+                if let Some(Local::Owner(o)) = env.get(n) =>
+            {
+                Some(*o)
+            }
+            _ => None,
+        };
+        if let Some(f) = library
+            && f.name == "reserve"
+            && let Some(o) = owner
+            && let Some(pool) = o.pool
+            && f.module == o.kind.module()
+        {
+            self.owner_argument(name, &args[0], env, o.kind)?;
+            let result =
+                self.collection_storage(at, o.kind, pool, &args[1], env, Some(o.value.slot))?;
+            return Ok((result, Vec::new()));
+        }
+        let kind = match result {
+            Some(Type::Handle(k)) => Some(k),
+            _ => owner.map(|o| o.kind),
+        };
+        let specialized = if library.is_some()
+            && let Some(k) = kind
+        {
+            Some(sig.specialize(at, name, k)?)
+        } else {
+            None
+        };
+        let sig = specialized.as_ref().unwrap_or(sig);
         let mut slots = Vec::new();
         let mut loans = Vec::new();
+        let mut borrowed_owners = Vec::new();
         let mut moves = Vec::new();
         let mut origins = Vec::new();
         for (index, (arg, (param, expected))) in args.iter().zip(&sig.params).enumerate() {
             let ty = expected.kind;
-            let v = if let Type::Handle(kind) = ty {
+            let v = if let Type::Handle(kind) = ty
+                && library.is_none()
+            {
+                let value = self.transfer(arg, env, kind)?;
+                // The move is pending until all later arguments succeed.
+                moves.push(self.resource_place(arg.at, kind));
+                value
+            } else if let Type::Handle(kind) = ty {
                 let owner = self.owner_argument(name, arg, env, kind)?;
+                if matches!(arg.kind, ExprKind::Name(_)) && index + 1 < args.len() {
+                    borrowed_owners.push(owner.id);
+                }
                 if sig.result.kind.memory() {
                     origins.push(owner.id);
                 }
@@ -379,12 +433,20 @@ impl Lower<'_> {
         for s in &loans {
             self.access(*s, s.access == Access::Exclusive, at);
         }
+        // A nested call in a later argument may consume an earlier
+        // receiver. Its native word must remain live until the call.
+        for id in borrowed_owners {
+            self.push(at, Inst::Life(Event::Read(id)));
+        }
         for id in moves {
             self.push(at, Inst::Life(Event::Move(id)));
         }
         let result = self.emit(at, sig.result, |d| {
             Inst::Call(d, name.into(), slots, args.iter().map(|a| a.at).collect())
         });
+        if let Some(sig) = specialized {
+            self.unit.native_calls.insert(result.slot, sig);
+        }
         for s in &loans {
             if s.access == Access::Exclusive && !s.region.indirect {
                 self.push(at, Inst::Forget(s.region));
@@ -398,7 +460,13 @@ impl Lower<'_> {
     pub(super) fn return_value(&mut self, e: &Expr, env: &Env, at: Pos) -> Checked<()> {
         let result = self.signatures[&self.unit.name].result;
         let mut keep = None;
-        let v = if result.kind.memory() {
+        let v = if let Type::Handle(kind) = result.kind {
+            if let Some(fault) = self.signatures[&self.unit.name].failure {
+                self.owner_result(e, env, kind, fault)?
+            } else {
+                self.transfer(e, env, kind)?
+            }
+        } else if result.kind.memory() {
             let s = self.memory_expr(e, env)?;
             let v = self.describe(at, s, result.kind)?;
             if result.kind == Type::Buffer {
@@ -472,6 +540,9 @@ impl Lower<'_> {
                         }
                         self.push(a.at, Inst::Life(Event::Lock(s.id)));
                     }
+                    ExprKind::Name(n) if let Some(Local::Owner(owner)) = env.get(n) => {
+                        self.check_iteration(owner.id, a.at)?;
+                    }
                     ExprKind::Name(n) if env.contains_key(n) => {}
                     _ => {
                         return Err(a
@@ -496,7 +567,7 @@ impl Lower<'_> {
                 return Err(e.at.error("release requires move owner"));
             };
             if let Some(Local::Owner(owner)) = env.get(n) {
-                if owner.kind == Resource::File {
+                if owner.kind.file() {
                     return Err(e.at.error("use fs.close(move file) and handle its Result"));
                 }
                 self.call(e.at, &owner.method("release"), args, env)?;

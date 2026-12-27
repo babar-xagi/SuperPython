@@ -129,11 +129,11 @@ fn owners(u: &Unit, at: &[Pos], succ: &[Vec<usize>]) -> Checked<()> {
     let leak = |id: usize| {
         let place = &u.places[id];
         match place.resource {
-            Some(Resource::File) => place
+            Some(Resource::File | Resource::Writer) => place
                 .at
                 .error("unclosed File: call fs.close(move file) on every exit"),
             Some(kind) => place.at.error(format!(
-                "unreleased {kind:?}: release or defer cleanup on every exit"
+                "unreleased {kind}: release or defer cleanup on every exit"
             )),
             None => place
                 .at
@@ -169,7 +169,9 @@ fn owners(u: &Unit, at: &[Pos], succ: &[Vec<usize>]) -> Checked<()> {
                     }
                     _ if *s & DEAD != 0 => {
                         let kind = match u.places[id].resource {
-                            Some(Resource::File) => "use after move or close of File",
+                            Some(Resource::File | Resource::Writer) => {
+                                "use after move or close of File"
+                            }
                             Some(_) => "use after move or release of collection",
                             None => "use after move or release of Buffer",
                         };

@@ -19,7 +19,7 @@ flowchart TD
     H -->|File| J[Close once and handle Result]
 ```
 
-[Standard signatures](../../src/library.rs) declare private `Type::Handle(Resource)` transport types. The parser accepts the public types only in local annotations. Ordinary scalar expression lowering cannot expose a handle. The [fallible lowering](../../src/check/lower/fallible.rs) shares control flow with `text.slice`. It tests a full native word for owners and a nonnegative length for static slices. A private sentinel never enters the success environment. Failure runs already registered cleanups for `try`, or enters the matching `err` suite.
+[Standard signatures](../../src/library.rs) declare private `Type::Handle(Resource)` transport types. The parser accepts concrete owner parameters and returns as described in [transfer lowering](generic-collections.md). The mode-neutral `File` annotation remains local. Ordinary scalar expression lowering cannot expose a handle. The [fallible lowering](../../src/check/lower/fallible.rs) shares control flow with `text.slice`. It tests a full native word for owners and a nonnegative length for static slices. A private sentinel never enters the success environment. Failure runs already registered cleanups for `try`, or enters the matching `err` suite.
 
 [Owner lowering](../../src/check/lower/resources.rs) stores a verified local place, a transport slot and write permission. An explicit move closes one place and opens another with the same slot. A file keeps its acquisition mode across moves. Only collection mutability follows the destination binding. [Ownership analysis](../../src/check/ownership.rs) joins possible states across control flow, including back edges and early returns. A successful acquisition must be consumed on every exit. A failed close consumes the handle too. Retrying could affect a descriptor the kernel has reassigned.
 
@@ -31,7 +31,7 @@ flowchart TD
 
 ## 🧱 Storage and growth
 
-Both backends pass each handle as one 64-bit integer with a distinct compiler slot classification. A file encodes `fd + 1` so descriptor zero remains usable. A collection handle points to a stable header containing a data pointer, length, capacity and original allocator limit. A successful collection owns one header mapping and at most one current data mapping. The limit counts logical capacity per request. It excludes metadata and page rounding.
+Both backends pass each handle as one 64-bit integer with a distinct compiler slot classification. A file encodes `fd + 1` so descriptor zero remains usable. A system collection handle points to a stable header containing a data pointer, length, capacity and original allocator limit. A successful system collection owns one header mapping and at most one current data mapping. The limit counts logical capacity per request. It excludes metadata and page rounding.
 
 | Layout | Capacity units | Backing words | Invariant |
 |---|---|---|---|

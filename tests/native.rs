@@ -444,3 +444,6 @@ mod standard;
 
 #[path = "native/collections.rs"]
 mod collections;
+
+#[path = "native/generic_collections.rs"]
+mod generic_collections;

@@ -8,12 +8,14 @@ typedef struct {
     void *data;
     int len, cap, limit;
 } storage;
-typedef struct { int state, key, value; } entry;
+/* Arena backing can be a declared int array. Access map cells as ints
+ * even on the heap so a table never needs an incompatible struct alias. */
+enum { STATE, KEY, VALUE, STRIDE };
 enum { EMPTY, LIVE, DELETED };
 enum layout { VECTOR, STRING, MAP };
 enum { BOUNDS = 3, ALLOC_ERROR = 4, MAX_WORDS = 2147483647 };
-enum { HEADER = sizeof(storage) / sizeof(int), STRIDE = sizeof(entry) / sizeof(int) };
-_Static_assert(sizeof(storage) % sizeof(int) == 0 && sizeof(entry) == 12, "storage ABI");
+enum { HEADER = sizeof(storage) / sizeof(int) };
+_Static_assert(sizeof(storage) == 24 && sizeof(int) == 4, "storage ABI");
 
 extern int *spy_rt_allocate(int, int);
 extern void spy_rt_release(int *, int);
@@ -30,19 +32,64 @@ static int words(enum layout kind, int cap) {
 
 /* Linear probing always terminates, even if every slot is a tombstone.
  * Keep searching past the first hole for an existing copy of the key. */
-static entry *probe(entry *table, int cap, int key) {
+static int *probe(int *table, int cap, int key) {
     if (!cap) return 0;
     unsigned hash = (unsigned)key * 2654435761u;
     int i = hash % (unsigned)cap;
-    entry *hole = 0;
+    int *hole = 0;
     for (int steps = 0; steps < cap; ++steps) {
-        entry *slot = table + i;
-        if (slot->state == EMPTY) return hole ? hole : slot;
-        if (slot->state == LIVE && slot->key == key) return slot;
-        if (slot->state == DELETED && !hole) hole = slot;
+        int *slot = table + STRIDE * i;
+        if (slot[STATE] == EMPTY) return hole ? hole : slot;
+        if (slot[STATE] == LIVE && slot[KEY] == key) return slot;
+        if (slot[STATE] == DELETED && !hole) hole = slot;
         if (++i == cap) i = 0;
     }
     return hole;
+}
+
+static void copy_live(storage *s, enum layout kind, void *fresh, int cap) {
+    /* Nothing fallible remains. New slots start EMPTY in the zeroed
+     * mapping. The larger table has room for every live entry. */
+    if (kind == MAP) {
+        int *old = s->data;
+        for (int i = 0; i < s->cap; ++i) {
+            int *src = old + STRIDE * i;
+            if (src[STATE] != LIVE) continue;
+            int *dst = probe(fresh, cap, src[KEY]);
+            for (int j = 0; j < STRIDE; ++j) dst[j] = src[j];
+        }
+    } else if (kind == STRING) {
+        unsigned char *dst = fresh, *src = s->data;
+        for (int i = 0; i < s->len; ++i) dst[i] = src[i];
+    } else {
+        int *dst = fresh, *src = s->data;
+        for (int i = 0; i < s->len; ++i) dst[i] = src[i];
+    }
+}
+
+/* A region header lives in the caller frame. The checked bump supplies
+ * only the payload. A negative word count forces a non-committing bump,
+ * including a reserve request already covered by the old capacity. */
+int spy_rt_words(int kind, int cap, word old) {
+    if (cap < 0 || (old && cap <= ((storage *)old)->cap)) return -1;
+    return words(kind, cap);
+}
+
+word spy_rt_region_new(storage *s, spy_mem mem, int cap, int valid) {
+    if (!valid) return 0;
+    *s = (storage){ .data = mem.p, .cap = cap, .limit = -1 };
+    return (word)s;
+}
+
+word spy_rt_region_grow(word h, spy_mem mem, int cap, int valid, int kind) {
+    storage *s = (storage *)h;
+    if (cap < 0) return ALLOC_ERROR;
+    if (cap <= s->cap) return success(s->cap);
+    if (!valid) return ALLOC_ERROR;
+    copy_live(s, kind, mem.p, cap);
+    s->data = mem.p;
+    s->cap = cap;
+    return success(cap);
 }
 
 static word reserve(storage *s, enum layout kind, int cap) {
@@ -53,21 +100,7 @@ static word reserve(storage *s, enum layout kind, int cap) {
     void *fresh = spy_rt_allocate(count, MAX_WORDS);
     if (!fresh) return ALLOC_ERROR;
 
-    /* Nothing fallible remains. New slots start EMPTY in the zeroed
-     * mapping. The larger table has room for every live entry. */
-    if (kind == MAP) {
-        entry *old = s->data;
-        for (int i = 0; i < s->cap; ++i) {
-            if (old[i].state == LIVE)
-                *probe(fresh, cap, old[i].key) = old[i];
-        }
-    } else if (kind == STRING) {
-        unsigned char *dst = fresh, *src = s->data;
-        for (int i = 0; i < s->len; ++i) dst[i] = src[i];
-    } else {
-        int *dst = fresh, *src = s->data;
-        for (int i = 0; i < s->len; ++i) dst[i] = src[i];
-    }
+    copy_live(s, kind, fresh, cap);
     spy_rt_release(s->data, words(kind, s->cap));
     s->data = fresh;
     s->cap = cap;
@@ -87,6 +120,7 @@ static word create(enum layout kind, int limit, int cap) {
 }
 
 static int release(storage *s, enum layout kind) {
+    if (s->limit < 0) return 0;  /* The region owns both old and new extents. */
     spy_rt_release(s->data, words(kind, s->cap));
     spy_rt_release((int *)s, HEADER);
     return 0;
@@ -166,33 +200,90 @@ int sp___std_map_capacity(word h) { return ((storage *)h)->cap; }
 
 word sp___std_map_put(word h, int key, int value) {
     storage *s = (storage *)h;
-    entry *slot = probe(s->data, s->cap, key);
+    int *slot = probe(s->data, s->cap, key);
     if (!slot) return BOUNDS;
-    if (slot->state != LIVE) ++s->len;
-    *slot = (entry){LIVE, key, value};
+    if (slot[STATE] != LIVE) ++s->len;
+    slot[STATE] = LIVE;
+    slot[KEY] = key;
+    slot[VALUE] = value;
     return success(s->len);
 }
 
 word sp___std_map_get(word h, int key) {
     storage *s = (storage *)h;
-    entry *slot = probe(s->data, s->cap, key);
-    return slot && slot->state == LIVE ? success(slot->value) : 0;
+    int *slot = probe(s->data, s->cap, key);
+    return slot && slot[STATE] == LIVE ? success(slot[VALUE]) : 0;
 }
 
 word sp___std_map_remove(word h, int key) {
     storage *s = (storage *)h;
-    entry *slot = probe(s->data, s->cap, key);
-    if (!slot || slot->state != LIVE) return 0;
-    slot->state = DELETED;
+    int *slot = probe(s->data, s->cap, key);
+    if (!slot || slot[STATE] != LIVE) return 0;
+    slot[STATE] = DELETED;
     --s->len;
-    return success(slot->value);
+    return success(slot[VALUE]);
 }
 
 word sp___std_map_key_at(word h, int i) {
     storage *s = (storage *)h;
     if ((unsigned)i >= (unsigned)s->cap) return 0;
-    entry *slot = (entry *)s->data + i;
-    return slot->state == LIVE ? success(slot->key) : 0;
+    int *slot = (int *)s->data + STRIDE * i;
+    return slot[STATE] == LIVE ? success(slot[KEY]) : 0;
+}
+
+int sp___std_vec_clear(word h) { ((storage *)h)->len = 0; return 0; }
+int sp___std_string_clear(word h) { ((storage *)h)->len = 0; return 0; }
+
+int sp___std_vec_contains(word h, int value) {
+    spy_mem v = sp___std_vec_view(h);
+    for (int i = 0; i < v.n; ++i) if (v.p[i] == value) return 1;
+    return 0;
+}
+
+int sp___std_vec_reverse(word h) {
+    spy_mem v = sp___std_vec_view(h);
+    for (int i = 0; i < v.n / 2; ++i) {
+        int j = v.n - 1 - i, t = v.p[i];
+        v.p[i] = v.p[j];
+        v.p[j] = t;
+    }
+    return 0;
+}
+
+word sp___std_vec_remove(word h, int index) {
+    spy_mem v = sp___std_vec_view(h);
+    if ((unsigned)index >= (unsigned)v.n) return 0;
+    int old = v.p[index];
+    for (int i = index + 1; i < v.n; ++i) v.p[i - 1] = v.p[i];
+    --((storage *)h)->len;
+    return success(old);
+}
+
+int sp___std_string_starts_with(word h, spy_text prefix) {
+    storage *s = (storage *)h;
+    if (prefix.n > s->len) return 0;
+    unsigned char *p = s->data;
+    for (int i = 0; i < prefix.n; ++i) if (p[i] != prefix.p[i]) return 0;
+    return 1;
+}
+
+int sp___std_map_contains_key(word h, int key) {
+    return (int)(sp___std_map_get(h, key) >> 32);
+}
+
+int sp___std_map_clear(word h) {
+    storage *s = (storage *)h;
+    int *table = s->data;
+    for (int i = 0; i < s->cap; ++i) table[i * STRIDE + STATE] = EMPTY;
+    s->len = 0;
+    return 0;
+}
+
+word sp___std_map_value_at(word h, int i) {
+    storage *s = (storage *)h;
+    if ((unsigned)i >= (unsigned)s->cap) return 0;
+    int *slot = (int *)s->data + i * STRIDE;
+    return slot[STATE] == LIVE ? success(slot[VALUE]) : 0;
 }
 
 #ifdef SPY_STRING_IO
