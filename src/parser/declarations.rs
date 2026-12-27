@@ -100,10 +100,27 @@ impl Parser<'_> {
                 },
             ));
         }
-        // Fields and payloads are scalar. All layouts are therefore available
-        // before any signature or local annotation is resolved.
+        // Reserve every concrete type ID before resolving forward field
+        // references. Constructors are registered in exactly this order.
         decls.sort_by_key(|(_, d)| d.kind == "def");
+        let first = self.catalog.layouts.len();
+        let mut next = first;
+        for (_, d) in decls.iter().filter(|(_, d)| d.kind != "def") {
+            for bits in 0..(1 << d.params.len()) {
+                let args = (0..d.params.len())
+                    .map(|i| if bits & (1 << i) == 0 { "i32" } else { "bool" })
+                    .collect::<Vec<_>>();
+                let key = if args.is_empty() {
+                    d.name.clone()
+                } else {
+                    format!("{}[{}]", d.name, args.join(","))
+                };
+                self.catalog.types.insert(key, next);
+                next += 1;
+            }
+        }
         for (at, d) in decls {
+            self.scalar_payload = false;
             for bits in 0..(1 << d.params.len()) {
                 self.index = d.start;
                 self.params.clear();
@@ -133,7 +150,7 @@ impl Parser<'_> {
                     if !args.is_empty() {
                         if f.params.iter().any(|(_, t)| !copy_value(*t)) || !copy_value(f.result) {
                             return Err(at.error(
-                                "generic functions require scalar or data parameters and result",
+                                "generic functions require copyable values or tagged results",
                             ));
                         }
                         self.catalog
@@ -144,11 +161,6 @@ impl Parser<'_> {
                     }
                     functions.push(f);
                 } else {
-                    let key = if args.is_empty() {
-                        d.name.clone()
-                    } else {
-                        format!("{}[{}]", d.name, args.join(","))
-                    };
                     let id = self.catalog.layouts.len();
                     let variants = d.kind == "enum";
                     self.suite()?;
@@ -161,7 +173,10 @@ impl Parser<'_> {
                         }
                         let ty = if variants {
                             if self.take("(") {
-                                let t = self.atom(false)?.ty();
+                                let t = self.ty()?;
+                                if t == Type::Buffer {
+                                    return Err(pos.error("enum payload cannot own storage"));
+                                }
                                 self.expect(")")?;
                                 Some(t)
                             } else {
@@ -178,19 +193,20 @@ impl Parser<'_> {
                                 }
                                 Some(self.ty()?)
                             } else {
-                                Some(self.atom(false)?.ty())
+                                Some(self.ty()?)
                             }
                         };
                         members.push((field, ty));
                         self.expect(NL)?;
                     }
-                    self.catalog.types.insert(key, id);
                     self.catalog
                         .constructors
                         .entry(d.name.clone())
                         .or_default()
                         .push(id);
                     self.catalog.layouts.push(Layout {
+                        at,
+                        width: 0,
                         base: d.name.clone(),
                         name: if args.is_empty() {
                             d.display.clone()
@@ -203,7 +219,28 @@ impl Parser<'_> {
                     });
                 }
             }
+            // Only plain, single-parameter functions support the additional
+            // scalar ABI. These candidate bodies enter lowering on first use.
+            if d.kind == "def" && d.params.len() == 1 && !self.scalar_payload {
+                self.catalog.extended.insert(d.name.clone());
+                for ty in [
+                    "i8", "i16", "i64", "u8", "u16", "u32", "u64", "isize", "usize", "f32", "f64",
+                    "str",
+                ] {
+                    self.index = d.start;
+                    self.extra = Some(Number::named(ty).map(Type::Number).unwrap_or(Type::Str));
+                    let symbol = format!("__g{ty}_{}", d.name);
+                    let f = self.function(at, d.public, symbol.clone())?;
+                    self.catalog
+                        .names
+                        .insert(symbol.clone(), format!("{}[{ty}]", d.display));
+                    self.catalog.generics.get_mut(&d.name).unwrap().push(symbol);
+                    functions.push(f);
+                }
+                self.extra = None;
+            }
         }
+        layout::resolve(&mut self.catalog, first)?;
         Ok(exports)
     }
 
@@ -257,5 +294,14 @@ impl Parser<'_> {
     }
 }
 fn copy_value(t: Type) -> bool {
-    matches!(t, Type::I32 | Type::Bool | Type::Data(_))
+    matches!(
+        t,
+        Type::I32
+            | Type::Bool
+            | Type::Data(_)
+            | Type::Option(_)
+            | Type::Result(..)
+            | Type::Str
+            | Type::Number(_)
+    )
 }

@@ -59,20 +59,31 @@ pub fn allocation_path(units: &HashMap<&str, &Unit>, start: &str) -> Vec<String>
 
 pub(super) fn verify(units: &mut [Unit], order: Vec<usize>) -> Checked<()> {
     let mut summaries = HashMap::<String, (Effects, Effects)>::new();
+    for f in crate::library::FUNCTIONS {
+        summaries.insert(f.symbol(), (f.effects(), f.effects()));
+    }
     for idx in order {
         let u = &units[idx];
         let mut body_effects = Effects::new();
         let mut required_effects = Effects::new();
-        for (inst, pos) in u.code.iter().zip(&u.positions) {
+        for (pc, (inst, pos)) in u.code.iter().zip(&u.positions).enumerate() {
             let (observed, required, via) = if let Call(_, name, ..) = inst {
                 let (body, bound) = &summaries[name];
-                (body.clone(), bound.clone(), format!("call to {name}"))
+                let label = crate::library::lookup(name)
+                    .map(|f| f.qualified())
+                    .unwrap_or_else(|| name.clone());
+                (body.clone(), bound.clone(), format!("call to {label}"))
             } else if let Some(effect) = direct(inst) {
                 let set = Effects::from([effect.to_string()]);
                 (set.clone(), set, "direct operation".into())
             } else {
                 continue;
             };
+            if u.cleanup_sites.contains(&pc) && required.contains("block") {
+                return Err(
+                    pos.error("deferred cleanup cannot call a potentially blocking function")
+                );
+            }
             if let Some(allowed) = &u.declared
                 && let Some(e) = required.difference(allowed).next()
             {

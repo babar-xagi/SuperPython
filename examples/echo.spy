@@ -1,0 +1,13 @@
+import std.io
+
+def echo() -> Result[i32, IoError] effects(io, block):
+    var data = [0, 0, 0, 0, 0, 0, 0, 0]
+    let count = try io.read(edit(data))
+    return io.write_bytes(view(data), count)
+
+def main() -> i32 effects(io, block):
+    match echo():
+        case ok(n):
+            return n
+        case err(_):
+            return 1

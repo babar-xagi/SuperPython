@@ -90,6 +90,8 @@ impl Project {
             scope: Names::new(),
             modules: HashSet::new(),
             params: HashMap::new(),
+            scalar_payload: false,
+            extra: None,
             catalog: Catalog::default(),
         };
         while matches!(parser.current().text, "from" | "import") {
@@ -104,7 +106,7 @@ impl Project {
             }
             let member = if from {
                 parser.expect("import")?;
-                Some(parser.binding_name()?)
+                Some(parser.name()?)
             } else {
                 None
             };
@@ -114,10 +116,9 @@ impl Project {
                 member.as_ref().unwrap_or(parts.last().unwrap()).clone()
             };
             parser.expect(NL)?;
-            if parts[0] == "std" {
-                return Err(site.error("the std namespace is reserved for the toolchain"));
-            }
-            if builtin(&alias)
+            if Number::named(&alias).is_some()
+                || alias == "str"
+                || builtin(&alias)
                 || matches!(
                     alias.as_str(),
                     "view"
@@ -138,15 +139,31 @@ impl Project {
             {
                 return Err(site.error(format!("conflicting import {alias}")));
             }
-            let relative = PathBuf::from(parts.join("/")).with_extension("spy");
-            let path = self.root.join(&relative);
-            let resolved = path
-                .canonicalize()
-                .map_err(|e| site.error(format!("cannot import {}: {e}", parts.join("."))))?;
-            if resolved != path || !resolved.starts_with(&self.root) {
-                return Err(site.error("module path aliases or escapes source root"));
-            }
-            let exports = self.load(resolved, relative, site)?;
+            let exports = if parts[0] == "std" {
+                let mut names = Names::new();
+                if parts.len() == 2 {
+                    for f in crate::library::FUNCTIONS
+                        .iter()
+                        .filter(|f| f.module == parts[1])
+                    {
+                        names.insert(f.name.into(), f.symbol());
+                    }
+                }
+                if names.is_empty() {
+                    return Err(site.error("unknown standard module"));
+                }
+                names
+            } else {
+                let relative = PathBuf::from(parts.join("/")).with_extension("spy");
+                let path = self.root.join(&relative);
+                let resolved = path
+                    .canonicalize()
+                    .map_err(|e| site.error(format!("cannot import {}: {e}", parts.join("."))))?;
+                if resolved != path || !resolved.starts_with(&self.root) {
+                    return Err(site.error("module path aliases or escapes source root"));
+                }
+                self.load(resolved, relative, site)?
+            };
             if let Some(member) = member {
                 let symbol = exports
                     .get(&member)

@@ -357,6 +357,9 @@ impl Lower<'_> {
                 self.expected(arg, env, Some(ty))?
             };
             if v.declared.kind != ty {
+                let name = crate::library::lookup(name)
+                    .map(|f| f.qualified())
+                    .unwrap_or_else(|| name.to_owned());
                 return Err(arg.at.error(format!(
                     "{name}.{param} requires {expected}, got {}",
                     v.declared

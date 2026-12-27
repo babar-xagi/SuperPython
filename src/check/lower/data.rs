@@ -18,7 +18,43 @@ impl Lower<'_> {
         if env.contains_key(name) {
             return Err(at.error("local shadows generic function"));
         }
-        let values = self.values(args, env)?;
+        let candidates = &self.catalog.generics[name];
+        let values = if self.catalog.extended.contains(name) {
+            // Infer a bare T from typed siblings or the result context before
+            // defaulting literals. Do not evaluate a sibling twice.
+            let generic = &self.signatures[&candidates[0]];
+            let alternate = &self.signatures[&candidates[1]];
+            if args.len() != generic.params.len() {
+                return Err(at.error("incorrect generic arguments"));
+            }
+            let parameter = |i: usize| generic.params[i].1.kind != alternate.params[i].1.kind;
+            let inferred = args
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| parameter(*i))
+                .find_map(|(_, arg)| self.hint(arg, env))
+                .or(if generic.result.kind != alternate.result.kind {
+                    expected
+                } else {
+                    None
+                });
+            args.iter()
+                .enumerate()
+                .map(|(i, arg)| {
+                    self.expected(
+                        arg,
+                        env,
+                        if parameter(i) {
+                            inferred
+                        } else {
+                            Some(generic.params[i].1.kind)
+                        },
+                    )
+                })
+                .collect::<Checked<Vec<_>>>()?
+        } else {
+            self.values(args, env)?
+        };
         let mut matches = self.catalog.generics[name].iter().filter(|key| {
             let sig = &self.signatures[*key];
             sig.params
@@ -108,19 +144,62 @@ impl Lower<'_> {
         if let Some(tag) = tag {
             fields.push(self.constant(at, Type::I32, *tag as i32).slot);
         }
-        fields.extend(values.iter().map(|v| v.slot));
+        for v in values {
+            fields.extend(self.cells(at, v));
+        }
         Ok(self.emit(at, Range::full(Type::Data(*id)), |d| {
             Inst::Aggregate(d, fields)
         }))
     }
 
+    // Raw cells are used only between checked projections and repacking.
+    // Type identities are never inferred from the underlying bits.
+    fn width(&self, ty: Type) -> usize {
+        if let Type::Data(id) = ty {
+            self.catalog.layouts[id].width
+        } else {
+            1
+        }
+    }
+    fn cells(&mut self, at: Pos, value: Scalar) -> Vec<Slot> {
+        if !matches!(value.declared.kind, Type::Data(_)) {
+            return vec![value.slot];
+        }
+        (0..self.width(value.declared.kind))
+            .map(|i| {
+                self.emit(at, Range::full(Type::I32), |d| {
+                    Inst::Project(d, value.slot, i, Type::I32)
+                })
+                .slot
+            })
+            .collect()
+    }
+    fn read_field(&mut self, at: Pos, src: Slot, i: usize, ty: Type) -> Scalar {
+        if matches!(ty, Type::Data(_)) {
+            let cells = (i..i + self.width(ty))
+                .map(|k| {
+                    self.emit(at, Range::full(Type::I32), |d| {
+                        Inst::Project(d, src, k, Type::I32)
+                    })
+                    .slot
+                })
+                .collect();
+            self.emit(at, Range::full(ty), |d| Inst::Aggregate(d, cells))
+        } else {
+            self.emit(at, Range::full(ty), |d| Inst::Project(d, src, i, ty))
+        }
+    }
     fn field(&self, at: Pos, ty: Type, name: &str) -> Checked<(usize, Type)> {
         if let Type::Data(id) = ty {
             let layout = &self.catalog.layouts[id];
             if !layout.variants
                 && let Some(i) = layout.members.iter().position(|m| m.0 == name)
             {
-                return Ok((i, layout.members[i].1.unwrap()));
+                let offset = layout.members[..i]
+                    .iter()
+                    .map(|m| self.width(m.1.unwrap()))
+                    .sum();
+                return Ok((offset, layout.members[i].1.unwrap()));
             }
             return Err(at.error(format!("unknown field {name} on {}", layout.name)));
         }
@@ -141,7 +220,7 @@ impl Lower<'_> {
         }
         let value = self.expr(base, env)?;
         let (i, ty) = self.field(at, value.declared.kind, name)?;
-        Ok(self.emit(at, Range::full(ty), |d| Inst::Project(d, value.slot, i, ty)))
+        Ok(self.read_field(at, value.slot, i, ty))
     }
 
     pub(super) fn update(
@@ -158,12 +237,20 @@ impl Lower<'_> {
         if !dst.mutable {
             return Err(at.error(format!("{name} is immutable")));
         }
-        let (i, ty) = self.field(at, dst.declared.kind, field)?;
+        let mut offset = 0;
+        let mut ty = dst.declared.kind;
+        for member in field.split('.') {
+            let (i, next) = self.field(at, ty, member)?;
+            offset += i;
+            ty = next;
+        }
         let value = self.expected(rhs, env, Some(ty))?;
         if value.declared.kind != ty {
             return Err(rhs.at.error("incorrect field type"));
         }
-        self.push(at, Inst::Update(dst.slot, i, value.slot));
+        for (i, v) in self.cells(at, value).into_iter().enumerate() {
+            self.push(at, Inst::Update(dst.slot, offset + i, v));
+        }
         Ok(())
     }
 
@@ -241,9 +328,7 @@ impl Lower<'_> {
             let mut locals = env.clone();
             if let (Some(n), Some(ty)) = (&case.binding, payload) {
                 fresh(env, n, case.at)?;
-                let item = self.emit(case.at, Range::full(ty), |d| {
-                    Inst::Project(d, v.slot, 1, ty)
-                });
+                let item = self.read_field(case.at, v.slot, 1, ty);
                 locals.insert(n.clone(), Local::Scalar(item));
             }
             let open = self.block(&case.body, locals, outer)?;

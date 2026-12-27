@@ -1,0 +1,16 @@
+def at_limit(n: u64) -> bool:
+    return n == 18446744073709551615
+
+def half(n: f32) -> f32:
+    return n / 2.0
+
+def main() -> i32:
+    let count: u64 = 18446744073709551614
+    let tiny: i8 = -128
+    let decimal: f64 = 1.25e1
+    if at_limit(count + 1):
+        if tiny < 0:
+            if half(5.0) == 2.5:
+                if decimal * 2.0 == 25.0:
+                    return 42
+    return 1

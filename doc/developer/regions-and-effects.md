@@ -42,7 +42,7 @@ The [effect pass](../../src/check/effects.rs) visits checked functions after the
 | Field | Derivation |
 |---|---|
 | `declared` | Source annotation, null when omitted |
-| `direct` | `alloc` on system or arena requests, `free` on release, retire or reset |
+| `direct` | `alloc` on system or arena requests, `free` on release, retire or reset and `block` plus `io` on [standard transfers](standard-library.md) |
 | `observed` | Direct set union the observed sets of callees |
 | `required` | Direct set union the published bounds of callees |
 | `published` | Declared bound if present, otherwise the required set |

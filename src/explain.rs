@@ -49,11 +49,11 @@ pub fn report(
             None => format!("4 × slot {n} payload bytes"),
         };
         let mut evidence = Vec::new();
-        let mut direct = std::collections::BTreeSet::new();
+        let mut direct = crate::syntax::Effects::new();
         for (pc, (inst, pos)) in u.code.iter().zip(&u.positions).enumerate() {
             let effect = effects::direct(inst);
             if let Some(e) = effect {
-                direct.insert(e);
+                direct.insert(e.to_owned());
             }
             let mut callee = None;
             let (kind, description) = match inst {
@@ -130,6 +130,22 @@ pub fn report(
                     "runtime",
                     format!("Checked {op:?} may return {:?}", op.error()),
                 ),
+                Text(_, s) => (
+                    "static",
+                    format!("{} UTF-8 bytes in read-only storage", s.len()),
+                ),
+                TextValid(..) => (
+                    "runtime",
+                    "Invalid byte range or UTF-8 boundary returns Bounds".into(),
+                ),
+                Binary(_, op, a, _)
+                    if op.precedence() > 1 && u.numbers.get(a).is_some_and(|n| n.float()) =>
+                {
+                    (
+                        "runtime",
+                        "Floating arithmetic may produce infinity or NaN".into(),
+                    )
+                }
                 Binary(_, op, ..) if op.precedence() > 1 => {
                     ("static", "Overflow ruled out on reachable paths".into())
                 }
@@ -147,6 +163,22 @@ pub fn report(
                 }
                 Project(_, _, i, _) => ("static", format!("Read inline cell {i}")),
                 Update(_, i, _) => ("static", format!("Write mutable field {i}")),
+                Call(_, name, ..) if let Some(f) = crate::library::lookup(name) => {
+                    let effects = f.effects();
+                    direct.extend(effects.iter().cloned());
+                    callee = Some(
+                        json!({"name":f.qualified(),"effects":effects,"source":"standard library"}),
+                    );
+                    let detail = if effects.is_empty() {
+                        format!("Call {} without allocation", f.qualified())
+                    } else {
+                        format!(
+                            "Call {} with effects(block, io), returns byte count or IoError",
+                            f.qualified()
+                        )
+                    };
+                    ("runtime", detail)
+                }
                 Call(_, name, ..) => {
                     let target = by_name[name.as_str()];
                     callee = Some(

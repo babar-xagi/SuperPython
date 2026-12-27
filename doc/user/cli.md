@@ -38,6 +38,10 @@ Inspection output includes function headings and omits the Linux entry shim. Use
 
 The source directory defaults to the entry file’s parent. Imports resolve below that root. The checker analyzes imported definitions, and diagnostics identify their source files. Use a dotted source name for `explain`. A generic name returns all instances. Quote a single instance such as `'lib.readings.select[i32]'` in a shell. See [data and modules](data-and-modules.md).
 
+## 🧵 Standard modules and diagnostics
+
+Use [`std.text`, `std.io` and `std.fs`](standard-library.md) through ordinary imports. Both x86-64 backends need GCC when compiling runtime helpers. The AArch64 optimized build uses Zig CC. Human diagnostics include a source excerpt when available. `--json --context` adds a `context` object with `source_line`, `caret_column` and `byte_offset` without changing the default JSON format.
+
 ## Build options
 
 ```bash

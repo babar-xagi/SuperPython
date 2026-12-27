@@ -1,4 +1,5 @@
 //! Render one checked unit at a time. Presentation and build paths share emitters.
+mod numeric;
 use crate::check::{Event, Inst::*, Region, Slot, Unit};
 use crate::syntax::{Math, Op, Type};
 use serde_json::{Value, json};
@@ -10,6 +11,10 @@ pub fn ir(unit: &Unit) -> Value {
         unit.code
             .iter()
             .map(|inst| match inst {
+                Number(d, bits) => json!(["number", d, format!("{:?}", unit.numbers[d]), bits]),
+                Text(d, s) => json!(["str", d, s]),
+                TextLen(d, s) => json!(["byte_len", d, s]),
+                TextValid(d, s) => json!(["valid_slice", d, s]),
                 Aggregate(d, fields) => json!(["aggregate", d, fields]),
                 Project(d, v, i, _) => json!(["field", d, v, i]),
                 Update(d, i, v) => json!(["set_field", d, i, v]),
@@ -135,27 +140,44 @@ fn math_c(out: &mut String, d: Slot, op: Math, a: Slot, b: Slot) -> std::fmt::Re
     }
 }
 
+// Numeric bytes keep quotes, NUL and assembly directives inert.
+fn bytes(text: &str) -> String {
+    text.bytes()
+        .chain([0])
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 pub fn c11(unit: &Unit) -> String {
     let mut out = String::from("_Static_assert(sizeof(int) == 4, \"requires a 32-bit int\");\n");
-    let wide = |v: &Slot| unit.tagged.contains_key(v);
+    let wide = |v: &Slot| unit.tagged.contains_key(v) || unit.numbers.contains_key(v);
     let ty = |t: Type| {
-        if matches!(t, Type::Data(_)) {
+        if t == Type::Str {
+            "spy_text"
+        } else if matches!(t, Type::Data(_)) {
             "spy_data"
         } else if t.memory() {
             "spy_mem"
         } else {
-            c_type(t.tagged())
+            c_type(t.tagged() || matches!(t, Type::Number(_)))
         }
     };
     let slot_ty = |s: &Slot| {
-        if unit.data.contains_key(s) {
-            "spy_data"
+        if let Some(t) = unit.data.get(s) {
+            ty(*t)
         } else if unit.memory.contains_key(s) {
             "spy_mem"
         } else {
             c_type(wide(s))
         }
     };
+    if unit.numbers.values().any(|n| n.float()) {
+        out.push_str("typedef union { unsigned bits; float value; } spy_f32;\ntypedef union { unsigned long long bits; double value; } spy_f64;\n");
+    }
+    if unit.data.values().any(|t| *t == Type::Str) {
+        out.push_str("typedef struct { const unsigned char *p; int n; } spy_text;\n");
+    }
     if !unit.data.is_empty() {
         out.push_str("typedef struct { int cells[4]; } spy_data;\n");
     }
@@ -188,6 +210,14 @@ pub fn c11(unit: &Unit) -> String {
     // order cannot reorder nested SPython calls.
     for inst in &unit.code {
         match inst {
+            Number(d,bits) => writeln!(out, "  unsigned long long v{d} = {bits}ULL;"),
+            Binary(d,op,a,b) if unit.numbers.contains_key(a) => numeric::c(&mut out,unit.numbers[a],*d,*op,*a,*b),
+            Text(d,text) => {
+                writeln!(out,"  static const unsigned char text{d}[] = {{ {} }};",bytes(text)).unwrap();
+                writeln!(out,"  spy_text v{d} = {{ text{d}, {} }};",text.len())
+            }
+            TextLen(d,v)=>writeln!(out,"  int v{d} = v{v}.n;"),
+            TextValid(d,v)=>writeln!(out,"  int v{d} = v{v}.n >= 0;"),
             Aggregate(d, fields) => {
                 let items = fields.iter().map(|v| format!("v{v}")).collect::<Vec<_>>().join(", ");
                 writeln!(out, "  spy_data v{d} = {{{{{items}}}}};")
@@ -341,7 +371,7 @@ fn math_asm(out: &mut String, d: Slot, op: Math, a: Slot, b: Slot) -> std::fmt::
 }
 
 pub fn asm(unit: &Unit) -> String {
-    let wide = |v: &Slot| unit.tagged.contains_key(v);
+    let wide = |v: &Slot| unit.tagged.contains_key(v) || unit.numbers.contains_key(v);
     // System V requires a 16-byte aligned stack before a call. The saved
     // frame pointer balances the incoming return address.
     let size = (unit.slots * 4).next_multiple_of(16);
@@ -351,6 +381,32 @@ pub fn asm(unit: &Unit) -> String {
     );
     for inst in &unit.code {
         match inst {
+            Number(d, bits) => writeln!(out, "movabs rax, {bits}\nmov {}, rax", pair(*d)),
+            Binary(d, op, a, b) if unit.numbers.contains_key(a) => {
+                numeric::asm(&mut out, unit.numbers[a], *d, *op, *a, *b)
+            }
+            Text(d, text) => {
+                writeln!(
+                    out,
+                    ".pushsection .rodata\n.Lstr{d}:\n.byte {}\n.popsection",
+                    bytes(text)
+                )
+                .unwrap();
+                writeln!(
+                    out,
+                    "lea rax, [rip + .Lstr{d}]\nmov {}, rax\nmov {}, {}",
+                    pair(*d + 2),
+                    pair(*d),
+                    text.len()
+                )
+            }
+            TextLen(d, v) => writeln!(out, "mov eax, {}\nmov {}, eax", mem(*v + 1), mem(*d)),
+            TextValid(d, v) => writeln!(
+                out,
+                "cmp {}, 0\nsetge al\nmovzx eax, al\nmov {}, eax",
+                mem(*v + 1),
+                mem(*d)
+            ),
             // Slot numbers increase down the stack. Store cell zero at
             // the lowest address to match two consecutive SysV words.
             Aggregate(d, fields) => {
@@ -495,6 +551,7 @@ pub fn asm(unit: &Unit) -> String {
                     Op::Add => ("add", None),
                     Op::Sub => ("sub", None),
                     Op::Mul => ("imul", None),
+                    Op::Div => unreachable!("floating division handled above"),
                     Op::Lt => ("cmp", Some("l")),
                     Op::Le => ("cmp", Some("le")),
                     Op::Gt => ("cmp", Some("g")),

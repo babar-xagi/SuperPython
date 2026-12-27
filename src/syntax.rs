@@ -25,6 +25,8 @@ pub type Checked<T> = Result<T, Diagnostic>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
+    Number(crate::numeric::Number),
+    Str,
     Data(usize),
     Unit,
     Allocator,
@@ -47,6 +49,7 @@ pub enum Atom {
     Arithmetic,
     Bounds,
     AllocError,
+    IoError,
     Error,
 }
 impl Atom {
@@ -56,6 +59,7 @@ impl Atom {
             "bool" => Self::Bool,
             "Overflow" => Self::Overflow,
             "Arithmetic" => Self::Arithmetic,
+            "IoError" => Self::IoError,
             "AllocError" => Self::AllocError,
             "Bounds" => Self::Bounds,
             "Error" => Self::Error,
@@ -68,6 +72,7 @@ impl Atom {
             Self::Arithmetic => Some(2),
             Self::Bounds => Some(3),
             Self::AllocError => Some(4),
+            Self::IoError => Some(5),
             _ => None,
         }
     }
@@ -87,7 +92,7 @@ impl Type {
         matches!(self, Self::Buffer | Self::View(..))
     }
     pub fn words(self) -> usize {
-        if self.memory() || matches!(self, Self::Data(_)) {
+        if self.memory() || matches!(self, Self::Data(_) | Self::Str) {
             2
         } else {
             1
@@ -137,6 +142,7 @@ pub enum Op {
     Add,
     Sub,
     Mul,
+    Div,
     Lt,
     Le,
     Gt,
@@ -147,6 +153,12 @@ pub enum Op {
 
 impl Op {
     pub fn accepts(self, a: Type, b: Type) -> bool {
+        if let Type::Number(n) = a {
+            return a == b && (!matches!(self, Self::Div) || n.float());
+        }
+        if self == Self::Div {
+            return false;
+        }
         if a == Type::I32 && b == Type::I32 {
             return true;
         }
@@ -165,6 +177,7 @@ impl Op {
             Self::Add => "+",
             Self::Sub => "-",
             Self::Mul => "*",
+            Self::Div => "/",
             Self::Lt => "<",
             Self::Le => "<=",
             Self::Gt => ">",
@@ -176,7 +189,7 @@ impl Op {
     pub fn precedence(self) -> u8 {
         match self {
             Self::Add | Self::Sub => 2,
-            Self::Mul => 3,
+            Self::Mul | Self::Div => 3,
             _ => 1,
         }
     }
@@ -191,7 +204,9 @@ pub struct Expr {
 pub enum ExprKind {
     Field(Box<Expr>, String),
     Move(String),
-    Int(i32),
+    Int(i128),
+    Decimal(String),
+    Text(String),
     Bool(bool),
     Name(String),
     Try(Box<Expr>),
@@ -209,7 +224,7 @@ impl Expr {
             && op.precedence() == 1
             && let (ExprKind::Name(name), ExprKind::Int(x)) = (&l.kind, &r.kind)
         {
-            return Some((name, *op, *x));
+            return Some((name, *op, (*x).try_into().ok()?));
         }
         None
     }
@@ -263,6 +278,7 @@ pub enum Statement {
     Pass,
 }
 pub struct Function {
+    pub on_demand: bool,
     pub borrows: Option<Vec<String>>,
     pub effects: Option<Effects>,
     pub public: bool,
@@ -280,6 +296,7 @@ pub type Effects = std::collections::BTreeSet<String>;
 // variable never reaches the native ABI or the ownership checker.
 #[derive(Default)]
 pub struct Catalog {
+    pub extended: std::collections::HashSet<String>,
     pub names: std::collections::HashMap<String, String>,
     pub layouts: Vec<Layout>,
     pub types: std::collections::HashMap<String, usize>,
@@ -288,6 +305,8 @@ pub struct Catalog {
 }
 
 pub struct Layout {
+    pub at: Pos,
+    pub width: usize,
     pub base: String,
     pub name: String,
     pub public: bool,

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 type State = Vec<Range>;
 
 impl Range {
-    fn point(kind: Type, n: i64) -> Self {
+    fn point(kind: Type, n: i128) -> Self {
         Self {
             kind,
             low: n,
@@ -54,20 +54,21 @@ impl Range {
             (Op::Ne, true) | (Op::Eq, false) if rhs.low != rhs.high => return Some(self),
             _ => rhs.low,
         };
-        self.restrict(op, endpoint as i32, truth)
+        self.restrict(op, endpoint, truth)
     }
 }
 
 // Only an immediately preceding comparison can refine its operands. A bool
 // saved earlier could describe a value that has since been reassigned.
 fn branch(state: &mut State, prev: &Inst, test: Slot, truth: bool) -> Option<()> {
-    let flag = i64::from(truth);
+    let flag = i128::from(truth);
     if flag < state[test].low || flag > state[test].high {
         return None;
     }
     state[test] = Range::point(state[test].kind, flag);
     if let Inst::Binary(dst, op, a, b) = *prev
         && dst == test
+        && !matches!(state[a].kind,Type::Number(n) if n.float())
     {
         let reverse = match op {
             Op::Lt => Op::Gt,
@@ -103,7 +104,7 @@ fn indices(
     }
     let offset = state[r.offset];
     let lo = offset.low + index.low;
-    let hi = (offset.high + index.high).min(r.capacity as i64 - 1);
+    let hi = (offset.high + index.high).min(r.capacity as i128 - 1);
     if lo < 0 || lo > hi {
         return Err(at.error("cannot prove backing array bounds"));
     }
@@ -124,7 +125,7 @@ fn slice(s: &mut State, dst: Region, parent: Region, lo: Slot, hi: Slot, at: Pos
     s[dst.offset] = Range {
         kind: Type::I32,
         low: base.low + start.low,
-        high: (base.high + start.high).min(parent.capacity as i64),
+        high: (base.high + start.high).min(parent.capacity as i128),
     };
     s[dst.len] = if lo == hi {
         Range::point(Type::I32, 0)
@@ -198,6 +199,31 @@ pub(super) fn verify(
     while let Some((pc, mut s)) = queue.pop_first() {
         let at = positions[pc];
         match &unit.code[pc] {
+            Number(d, bits) => {
+                let n = unit.numbers[d];
+                let ty = Type::Number(n);
+                s[*d] = if n.float() {
+                    Range::full(ty)
+                } else {
+                    Range::point(
+                        ty,
+                        if n.signed() {
+                            (*bits as i64).into()
+                        } else {
+                            (*bits).into()
+                        },
+                    )
+                };
+            }
+            Text(d, _) => s[*d] = Range::full(Type::Str),
+            TextLen(d, _) => {
+                s[*d] = Range {
+                    kind: Type::I32,
+                    low: 0,
+                    high: i32::MAX.into(),
+                }
+            }
+            TextValid(d, _) => s[*d] = Range::full(Type::Bool),
             Aggregate(d, fields) => {
                 s[*d] = Range::full(unit.data[d]);
                 for i in 0..4 {
@@ -264,7 +290,7 @@ pub(super) fn verify(
             }
             Forget(r) => s[r.base..r.base + r.capacity].fill(Range::full(r.elem)),
             Pack(d, present, v) => {
-                s[*d] = Range::point(unit.tagged[d], i64::from(*present));
+                s[*d] = Range::point(unit.tagged[d], i128::from(*present));
                 s[*d + 1] = Range {
                     kind: Type::I32,
                     ..s[*v]
@@ -293,7 +319,7 @@ pub(super) fn verify(
                         Math::Div => x.checked_div(y),
                         Math::Rem => x.checked_rem(y),
                     };
-                    s[*d] = Range::point(unit.tagged[d], i64::from(value.is_some()));
+                    s[*d] = Range::point(unit.tagged[d], i128::from(value.is_some()));
                     if let Some(n) = value {
                         s[*d + 1] = Range::point(Type::I32, n.into());
                     }

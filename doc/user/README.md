@@ -9,6 +9,7 @@ The Rust compiler supports [arrays, slices, mutation and loops](arrays-and-loops
 | Build the Rust compiler | Current stable Rust and Cargo, plus a native linker |
 | Run the alternative Python compiler | Python 3.10 or later and its standard library |
 | Build and run a native program | Linux x86-64, GNU assembler and linker |
+| Use `std.text`, `std.io` or `std.fs` on x86-64 | GCC and GNU binutils, including direct builds |
 | Optimize a native program | GCC plus GNU binutils |
 | Build an AArch64 Linux executable | Zig with `zig cc` on PATH. Tested with Zig 0.17.1 |
 
@@ -46,12 +47,13 @@ You can substitute `python3 spc.py` for `./target/release/spy` to try the Python
 
 ## 3. Read the supported syntax
 
-- Start with a parameterless `def main() -> i32:`. The entry file can import local modules. Other functions accept up to six register words. Each view, edit, buffer or copyable data value uses two. Forward calls work. Recursive call cycles are rejected.
+- Start with a parameterless `def main() -> i32:`. The entry file can import local modules. Other functions accept up to six register words. Each view, edit, buffer, string or copyable data value uses two. Forward calls work. Recursive call cycles are rejected.
 - Use `i32` for signed integers from −2,147,483,648 through 2,147,483,647. Use `bool` for `True` and `False`. A condition must be a boolean.
 - Use `x: i32 = 4` for a typed immutable local. Rust also supports `let x = 4`, `var x = 4`, fixed arrays, views, `if/elif/else`, `for` and `while`. See the [worked example](arrays-and-loops.md).
 - Integer arithmetic supports `+`, `-` and `*`. Comparisons support `<`, `<=`, `>`, `>=`, `==` and `!=`. Both arms of a final `if/else` must return.
 - Choose `checked_add`, `checked_sub`, `checked_mul`, `checked_div` or `checked_rem` for fallible arithmetic. Use `get` to read an uncertain index. [Learn how to handle both outcomes](typed-errors.md).
 - Initial `requires` and `ensures` clauses compare a parameter or `result` to an integer literal. Each clause narrows the permitted interval. Use ordering comparisons or equality. A hole such as `x != 0` cannot be a range contract.
+- See [text, numbers and I/O](standard-library.md) for UTF-8, scalar widths, nested structs and standard modules.
 - See [data and modules](data-and-modules.md) for structs, enums, generics, imports, buffer fields and `borrows`.
 - See [regions and effects](regions-and-effects.md) for arenas, custom placement, `effects()` and `spy explain`.
 - See [ownership and cleanup](ownership.md) for `move`, scalar references, borrowed functions, explicit allocators and `defer`.

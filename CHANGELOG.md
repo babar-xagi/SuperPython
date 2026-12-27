@@ -1,5 +1,12 @@
 # 📝 Changelog
 
+## Rust milestone 7 · Text, numeric types and standard modules
+
+- Added static UTF-8 `str`, checked slicing, byte lookup and equality. The Rust compiler now reserves `str`, the additional primitive names and `IoError`.
+- Added fixed-width and pointer-width integer domains, `f32` and `f64`, nested inline layouts, tagged generic signatures and additional scalar specializations.
+- Added `std.text`, `std.io` and `std.fs`. Linux console and file transfers return byte counts or `IoError`. The compiler checks `io` and `block` and rejects potentially blocking deferred cleanup. Direct builds using these helpers require GCC.
+- Added source context to human diagnostics, opt-in `--json --context` and standard call evidence to `spy explain`. See the [user guide](doc/user/standard-library.md), [compiler notes](doc/developer/standard-library.md) and [integration tests](tests/native/standard.rs).
+
 ## Rust milestone 6 · Data, modules and extended ownership
 
 - Added local module imports, aliases, public interfaces, `--source-dir` and file-aware diagnostics. `spy explain` reports qualified names, concrete generic instances and returned view origins. Revisions include imported files.

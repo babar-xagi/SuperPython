@@ -82,7 +82,7 @@ pub enum Reading:
 | `Reading.Found(42)` | `case Reading.Found(n):` |
 | `Reading.Active(True)` | `case Reading.Active(flag):` |
 
-A variant has zero or one scalar payload. The payload name is local to the arm. `case Reading.Active(_):` ignores that variant’s value. `case _:` covers all remaining variants and must come last. Missing, repeated, unreachable and incorrectly typed patterns fail before native code generation. `Option` and `Result` retain their [existing syntax](typed-errors.md).
+A variant has zero or one payload. [Nested copyable values](standard-library.md) must fit within four cells including the tag. The payload name is local to the arm. `case Reading.Active(_):` ignores that variant’s value. `case _:` covers all remaining variants and must come last. Missing, repeated, unreachable and incorrectly typed patterns fail before native code generation. `Option` and `Result` retain their [existing syntax](typed-errors.md).
 
 ## 🧬 Infer type arguments
 
@@ -113,7 +113,7 @@ def last[T: Copy](p: Pair[T]) -> Choice[T]:
 
 In a function, `let numbers = Pair(10, 42)` infers `Pair[i32]`. A constructor with no payload may need context, as in `let empty: Choice[bool] = Choice.Empty()`. An annotation also catches mismatched construction.
 
-The preview supports one or two type parameters. Each ranges over `i32` and `bool`. `[T]` and `[T: Copy]` select the same domain. The compiler checks every combination, including unused ones. A body using `x + 0` for an unrestricted `T` fails because `bool` has no addition. Generic functions can take and return scalar values and copyable structs or enums such as `Pair[T]`. Arbitrary types as substitutions, nested records, trait definitions and other bounds are future work.
+The preview supports one or two type parameters. The base domain is `i32` and `bool`. A single bare parameter also accepts [additional scalar types and strings](standard-library.md). `[T]` and `[T: Copy]` select the same domain. The compiler checks every base combination, including unused ones. Additional scalar instances are lowered when called. A body using `x + 0` for an unrestricted `T` fails because `bool` has no addition. Generic functions can take and return scalar values and copyable structs or enums such as `Pair[T]`. Nested records and generic `Option[T]` and `Result` signatures are supported within the [current limits](standard-library.md). Arbitrary substitutions and user-defined traits are future work.
 
 ## 🔐 Move a record that owns a buffer
 

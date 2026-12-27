@@ -1,0 +1,22 @@
+# Run in an empty directory. A second run leaves the original file intact.
+import std.fs
+import std.io
+
+def round_trip() -> Result[i32, IoError] effects(io, block):
+    let path = "message.txt"
+    let message = "hello\n"
+    let written = try fs.write_new(path, message)
+    if written != len(message):
+        return err(IoError)
+    var data = [0, 0, 0, 0, 0, 0]
+    let count = try fs.read(path, edit(data))
+    return io.write_bytes(view(data), count)
+
+def main() -> i32 effects(io, block):
+    match round_trip():
+        case ok(n):
+            if n == 6:
+                return 42
+            return 2
+        case err(_):
+            return 1

@@ -97,7 +97,7 @@ The compiler emits a policy call for each request. A valid placement satisfies `
 
 - `alloc` covers any `buffer_zeroed` request, including failed, empty and inline arena requests. Ordinary inline arrays, borrowing, moving and constructing allocator handles do not trigger it.
 - `free` covers releasing a buffer or pool and resetting a pool. A child release counts even when the system mapping stays live.
-- `io`, `block`, `spawn`, `suspend`, `foreign` and `device` can be declared and propagate to callers. Their runtime APIs are future work. An empty bound still permits mutation through an explicit edit and does not guarantee termination.
+- The [standard I/O modules](standard-library.md) require `io` and `block`. Potentially blocking calls are rejected in deferred cleanup. `spawn`, `suspend`, `foreign` and `device` propagate as declared bounds while their runtime APIs remain planned. An empty bound still permits mutation through an explicit edit and does not guarantee termination.
 
 ## 🔎 Trace an unexpected allocation
 

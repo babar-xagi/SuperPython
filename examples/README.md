@@ -7,6 +7,12 @@ Run commands from the repository root. Successful programs return their answer i
 | [answer.spy](answer.spy) | Input and output ranges across functions | Returns 42 |
 | [choose.spy](choose.spy) | Boolean arguments and a branch | Returns 7 |
 | [guard.spy](guard.spy) | Narrowing the input range before addition | Returns 42 |
+| [hello.spy](hello.spy) | Rust · checked UTF-8 slicing and stdout | Prints `🐍 SPython #7` and returns 42 |
+| [numbers.spy](numbers.spy) | Rust · integer limits and floating arithmetic | Returns 42 |
+| [nested.spy](nested.spy) | Rust · nested generics, field update and enum payload | Returns 42 |
+| [select.spy](select.spy) | Rust · specialize a function for text, `u64` and `f32` | Returns 42 |
+| [echo.spy](echo.spy) | Rust · one stdin transfer and byte output | Echoes up to eight bytes and returns the count on success |
+| [files.spy](files.spy) | Rust · [run in a fresh directory](../doc/user/standard-library.md) | Creates `message.txt`, prints `hello` and returns 42. An existing path returns 1 |
 | [modules/main.spy](modules/main.spy) | Rust · import [readings](modules/lib/readings.spy), copy a struct and match an enum | Returns 42 |
 | [generics.spy](generics.spy) | Rust · generic records, variants and functions | Returns 42 |
 | [packet.spy](packet.spy) | Rust · transfer a buffer field and release it | Returns 42 |
@@ -35,4 +41,4 @@ echo "$status"  # 7
 
 Compare `python3 spc.py check examples/overflow.spy` with `python3 spc.py check examples/guard.spy`. The former is an intentionally failing fixture. Its line numbers and byte offsets are referenced by the [specification](../doc/specification.md).
 
-[Data and modules](../doc/user/data-and-modules.md) · [Regions and effects](../doc/user/regions-and-effects.md) · [Ownership walkthrough](../doc/user/ownership.md) · [Typed errors walkthrough](../doc/user/typed-errors.md) · [Arrays and loops walkthrough](../doc/user/arrays-and-loops.md) · [User guide](../doc/user/README.md)
+[Standard library](../doc/user/standard-library.md) · [Data and modules](../doc/user/data-and-modules.md) · [Regions and effects](../doc/user/regions-and-effects.md) · [Ownership walkthrough](../doc/user/ownership.md) · [Typed errors walkthrough](../doc/user/typed-errors.md) · [Arrays and loops walkthrough](../doc/user/arrays-and-loops.md) · [User guide](../doc/user/README.md)

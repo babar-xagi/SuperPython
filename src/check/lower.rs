@@ -4,9 +4,11 @@ use super::*;
 mod arena;
 mod data;
 mod memory;
+mod numbers;
 mod records;
 mod references;
 mod tagged;
+mod text;
 
 #[derive(Clone, Copy)]
 struct Scalar {
@@ -78,6 +80,7 @@ pub(super) fn function(
         inputs: HashMap::new(),
         signatures,
         unit: Unit {
+            numbers: HashMap::new(),
             origins: sig.origins.iter().map(|i| f.params[*i].0.clone()).collect(),
             data: HashMap::new(),
             cleanup_sites: HashSet::new(),
@@ -169,7 +172,11 @@ impl Lower<'_> {
         self.labels
     }
     fn emit(&mut self, at: Pos, declared: Range, inst: impl FnOnce(Slot) -> Inst) -> Scalar {
-        let slot = if matches!(declared.kind, Type::Data(_)) {
+        let slot = if let Type::Number(n) = declared.kind {
+            let d = self.reserve(2);
+            self.unit.numbers.insert(d, n);
+            d
+        } else if matches!(declared.kind, Type::Data(_) | Type::Str) {
             // Four native cells plus an analysis slot for the nominal type.
             let d = self.reserve(5);
             self.unit.data.insert(d, declared.kind);
@@ -228,6 +235,12 @@ impl Lower<'_> {
             ExprKind::Call(name, args) if self.catalog.generics.contains_key(name) => {
                 self.generic(at, name, args, env, expected)
             }
+            ExprKind::Call(name, _) if name == crate::library::SLICE => {
+                Err(at.error("use match or try with text.slice"))
+            }
+            ExprKind::Try(inner) if let Some(args) = text::slice_call(inner) => {
+                self.try_slice(at, args, env)
+            }
             ExprKind::Try(inner) => self.propagate(at, inner, env),
             ExprKind::Call(name, args)
                 if matches!(name.as_str(), "some" | "none" | "ok" | "err") =>
@@ -236,7 +249,11 @@ impl Lower<'_> {
             }
             ExprKind::Call(name, args) if name == "read" => self.read(at, args, env),
             ExprKind::Call(name, args) if name == "get" => self.get(at, args, env),
-            ExprKind::Int(x) => Ok(self.constant(at, Type::I32, *x)),
+            ExprKind::Int(x) => self.int_literal(at, *x, expected),
+            ExprKind::Decimal(text) => self.decimal(at, text, expected),
+            ExprKind::Text(text) => {
+                Ok(self.emit(at, Range::full(Type::Str), |d| Inst::Text(d, text.clone())))
+            }
             ExprKind::Bool(x) => Ok(self.constant(at, Type::Bool, i32::from(*x))),
             ExprKind::Name(name) => {
                 if let Some(category) = Atom::named(name)
@@ -256,21 +273,9 @@ impl Lower<'_> {
                     None => Err(at.error(format!("unknown local {name}"))),
                 }
             }
-            ExprKind::Binary(op, left, right) => {
-                let a = self.expr(left, env)?;
-                let b = self.expr(right, env)?;
-                let cmp = op.precedence() == 1;
-                if !op.accepts(a.declared.kind, b.declared.kind) {
-                    return Err(at.error(if cmp {
-                        "comparison expects i32 operands"
-                    } else {
-                        "arithmetic expects i32 operands"
-                    }));
-                }
-                let ty = if cmp { Type::Bool } else { Type::I32 };
-                Ok(self.emit(at, Range::full(ty), |d| {
-                    Inst::Binary(d, *op, a.slot, b.slot)
-                }))
+            ExprKind::Binary(op, left, right) => self.binary(at, *op, left, right, env, expected),
+            ExprKind::Index(name, _) if matches!(env.get(name),Some(Local::Scalar(v)) if v.declared.kind==Type::Str) => {
+                Err(at.error("str indexing is unavailable, use std.text.byte_at or std.text.slice"))
             }
             ExprKind::Index(name, i) => {
                 let seq = sequence(env, name, false, at)?;
@@ -284,6 +289,16 @@ impl Lower<'_> {
                 let [arg] = args.as_slice() else {
                     return Err(at.error("len expects one argument"));
                 };
+                if !matches!(&arg.kind,ExprKind::Name(n) if matches!(env.get(n),Some(Local::Sequence(_))))
+                {
+                    let value = self.expr(arg, env)?;
+                    if value.declared.kind != Type::Str {
+                        return Err(at.error("len expects an array, view or str"));
+                    }
+                    return Ok(
+                        self.emit(at, Range::full(Type::I32), |d| Inst::TextLen(d, value.slot))
+                    );
+                }
                 let seq = sequence(env, named(arg)?, false, at)?;
                 self.access(seq, false, at);
                 Ok(Scalar {
@@ -580,6 +595,9 @@ impl Lower<'_> {
                 Assign(name, index, rhs) => self.assign(&env, name, index.as_ref(), rhs, at)?,
                 Pass => {}
                 Invoke(call, defer) => self.invoke(call, &env, *defer)?,
+                Match(subject, cases) if let Some(args) = text::slice_call(subject) => {
+                    falls = self.match_slice(subject.at, args, cases, &env, outer)?;
+                }
                 Match(subject, cases) if memory::allocation(subject).is_some() => {
                     falls = self.match_allocation(subject, cases, &env, outer)?;
                 }

@@ -109,12 +109,19 @@ pub fn build(units: &[Unit], root: &Path, backend: &str, target: &str) -> io::Re
     } else {
         (Tool::new("as", vec!["--64"])?, X86_START)
     };
-    let compiler = if backend == "opt" {
+    let needs = |module: &str| {
+        units.iter().any(|u|u.code.iter().any(|inst|
+        matches!(inst,crate::check::Inst::Call(_,s,..) if crate::library::lookup(s).is_some_and(|f|f.module==module))))
+    };
+    let text = needs("text");
+    let io = needs("io") || needs("fs");
+    let compiler = if backend == "opt" || text || io {
         let mut flags = if arm { cross.to_vec() } else { Vec::new() };
         flags.extend([
             "-std=c11",
             "-O2",
             "-ffreestanding",
+            "-ffp-contract=off",
             "-fno-stack-protector",
             "-fno-pie",
             "-fno-asynchronous-unwind-tables",
@@ -151,8 +158,20 @@ pub fn build(units: &[Unit], root: &Path, backend: &str, target: &str) -> io::Re
         };
         add("_memory", &assembler, "s", source)?;
     }
+    // Direct output remains assembly. Only programs that call the trusted
+    // library require a C toolchain to compile its freestanding helpers.
+    if let Some(cc) = &compiler {
+        if text {
+            add("_text", cc, "c", include_str!("runtime/text.c"))?;
+        }
+        if io {
+            add("_io", cc, "c", include_str!("runtime/io.c"))?;
+        }
+    }
     for unit in units {
-        if let Some(cc) = &compiler {
+        if let Some(cc) = &compiler
+            && backend == "opt"
+        {
             add(&unit.name, cc, "c", &emit::c11(unit))?;
         } else {
             add(&unit.name, &assembler, "s", &emit::asm(unit))?;

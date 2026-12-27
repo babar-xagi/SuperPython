@@ -1,0 +1,18 @@
+import std.io
+import std.text
+
+def greet(name: str) -> Result[i32, Error] effects(io, block):
+    let part = try text.slice(name, 0, 4)
+    let n = try io.write(part)
+    if n == 4:
+        let line = try io.write(" SPython #7\n")
+        if line == 12:
+            return ok(42)
+    return ok(2)
+
+def main() -> i32 effects(io, block):
+    match greet("🐍!"):
+        case ok(n):
+            return n
+        case err(_):
+            return 1

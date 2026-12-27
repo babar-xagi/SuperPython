@@ -124,6 +124,8 @@ The [memory implementation guide](ownership.md) describes borrowed signatures, m
 
 Use four spaces and ASCII identifiers. Functions accept six register words. Each descriptor uses two. Integer literals support decimal, binary and hexadecimal. Excessive nesting and expression chains are rejected. The Python reference covers the original P0 fixtures. Rust infers loan lifetimes and reserves the built-in names described in the [changelog](../../CHANGELOG.md).
 
+See [standard library internals](standard-library.md) for string storage, scalar code generation, Linux I/O and extended specializations.
+
 The [regions and effects walkthrough](regions-and-effects.md) covers local arenas, custom placement and `spy explain`. The [data and modules guide](data-and-modules.md) describes multi-origin returns, user enums and scalar generic specialization. General allocator hooks, LLVM and CUDA remain planned. Interval checks establish specific safety properties. They do not prove termination or algorithm correctness.
 
 ## Verify a change

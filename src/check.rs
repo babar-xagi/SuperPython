@@ -13,8 +13,8 @@ use std::fmt;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Range {
     kind: Type,
-    low: i64,
-    high: i64,
+    low: i128,
+    high: i128,
 }
 
 impl fmt::Display for Range {
@@ -22,6 +22,14 @@ impl fmt::Display for Range {
         let name = match self.kind {
             Type::I32 => "i32",
             Type::Bool => "bool",
+            Type::Str => return f.write_str("str"),
+            Type::Number(n) => {
+                let name = format!("{n:?}").to_lowercase();
+                if n.float() {
+                    return f.write_str(&name);
+                }
+                return write!(f, "{name}[{}, {}]", self.low, self.high);
+            }
             t => return write!(f, "{t:?}"),
         };
         write!(f, "{name}[{}, {}]", self.low, self.high)
@@ -31,11 +39,13 @@ impl fmt::Display for Range {
 impl Range {
     fn full(kind: Type) -> Self {
         let (low, high) = match kind {
-            Type::I32 => (i32::MIN as i64, i32::MAX as i64),
+            Type::I32 => (i32::MIN as i128, i32::MAX as i128),
             Type::Bool | Type::Option(_) | Type::Result(..) => (0, 1),
-            Type::Fault(_) => (1, 4),
+            Type::Fault(_) => (1, 5),
+            Type::Number(n) => n.limits(),
+            Type::Str => (0, 0),
             Type::Data(_) | Type::Unit | Type::View(..) | Type::Buffer => (0, 0),
-            Type::Allocator => (i32::MIN as i64, i32::MAX as i64),
+            Type::Allocator => (i32::MIN as i128, i32::MAX as i128),
         };
         Self { kind, low, high }
     }
@@ -44,8 +54,7 @@ impl Range {
         self.kind == other.kind && self.low >= other.low && self.high <= other.high
     }
 
-    fn restrict(mut self, op: Op, value: i32, truth: bool) -> Option<Self> {
-        let x = i64::from(value);
+    fn restrict(mut self, op: Op, x: i128, truth: bool) -> Option<Self> {
         match (op, truth) {
             (Op::Lt, true) | (Op::Ge, false) => self.high = self.high.min(x - 1),
             (Op::Le, true) | (Op::Gt, false) => self.high = self.high.min(x),
@@ -78,14 +87,26 @@ impl Range {
             };
             return Err(at.error(format!("{operation} expects i32 operands")));
         }
-        // Every accepted operand fits i32. Its product with any other i32
-        // fits i64, so the checker never wraps before detecting overflow.
+        if matches!(self.kind,Type::Number(n) if n.float()) {
+            return Ok(Self::full(if op.precedence() == 1 {
+                Type::Bool
+            } else {
+                self.kind
+            }));
+        }
+        // A u64 product may exceed i128. Saturation here is strictly
+        // outside every source domain, so the proof below must reject it.
         let (a, b, c, d) = (self.low, self.high, rhs.low, rhs.high);
         let (low, high) = match op {
             Op::Add => (a + c, b + d),
             Op::Sub => (a - d, b - c),
             Op::Mul => {
-                let corners = [a * c, a * d, b * c, b * d];
+                let corners = [
+                    a.saturating_mul(c),
+                    a.saturating_mul(d),
+                    b.saturating_mul(c),
+                    b.saturating_mul(d),
+                ];
                 (
                     *corners.iter().min().unwrap(),
                     *corners.iter().max().unwrap(),
@@ -94,11 +115,11 @@ impl Range {
             _ => return Ok(Self::full(Type::Bool)),
         };
         let result = Self {
-            kind: Type::I32,
+            kind: self.kind,
             low,
             high,
         };
-        if !result.fits(Self::full(Type::I32)) {
+        if !result.fits(Self::full(self.kind)) {
             return Err(at.error(format!(
                 "cannot prove overflow safety for {}: {result}",
                 op.symbol()
@@ -146,7 +167,7 @@ impl Signature {
                 return Err(at.error("range contracts require i32"));
             }
             *subject = subject
-                .restrict(op, value, true)
+                .restrict(op, value.into(), true)
                 .ok_or_else(|| at.error("contradictory contract"))?;
         }
         let mut origins = Vec::new();
@@ -199,6 +220,10 @@ pub struct Region {
 }
 #[derive(Debug)]
 pub enum Inst {
+    Number(Slot, u64),
+    Text(Slot, String),
+    TextLen(Slot, Slot),
+    TextValid(Slot, Slot),
     Aggregate(Slot, Vec<Slot>),
     Project(Slot, Slot, usize, Type),
     Update(Slot, usize, Slot),
@@ -245,6 +270,7 @@ pub enum Inst {
 }
 
 pub struct Unit {
+    pub numbers: HashMap<Slot, crate::numeric::Number>,
     pub origins: Vec<String>,
     pub data: HashMap<Slot, Type>,
     pub regions: HashMap<Slot, usize>,
@@ -269,6 +295,21 @@ pub struct Unit {
 
 pub fn analyze(functions: &[Function], catalog: &Catalog) -> Checked<Vec<Unit>> {
     let mut signatures = HashMap::new();
+    for f in crate::library::FUNCTIONS {
+        signatures.insert(
+            f.symbol(),
+            Signature {
+                origins: vec![],
+                params: f
+                    .params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| (format!("arg{}", i + 1), Range::full(*t)))
+                    .collect(),
+                result: Range::full(f.result),
+            },
+        );
+    }
     for f in functions {
         if signatures
             .insert(f.name.clone(), Signature::collect(f)?)
@@ -289,21 +330,42 @@ pub fn analyze(functions: &[Function], catalog: &Catalog) -> Checked<Vec<Unit>> 
         .error("expected def main() -> i32"));
     }
     let mut units = Vec::new();
+    let mut pending = std::collections::VecDeque::new();
+    let mut candidates = HashMap::new();
     for f in functions {
+        if f.on_demand {
+            candidates.insert(&f.name, f);
+        } else {
+            pending.push_back(f);
+        }
+    }
+    // Discover transitively requested variants from checked calls. Removing
+    // each entry once also bounds the worklist for cyclic programs.
+    while let Some(f) = pending.pop_front() {
+        if f.params.iter().map(|p| p.1.words()).sum::<usize>() > 6 {
+            return Err(f.at.error("specialization exceeds six register words"));
+        }
         let (mut unit, positions) = lower::function(f, &signatures, catalog)?;
         ownership::verify(&unit, &positions)?;
         handling::verify(&unit, &positions)?;
         flow::verify(&unit, &positions, &signatures)?;
+        for inst in &unit.code {
+            if let Inst::Call(_, name, ..) = inst
+                && let Some(next) = candidates.remove(name)
+            {
+                pending.push_back(next);
+            }
+        }
         unit.positions = positions;
         units.push(unit);
     }
-    let order = reject_cycles(functions, &units)?;
+    let order = reject_cycles(&units)?;
     effects::verify(&mut units, order)?;
     Ok(units)
 }
 
 // Iterative DFS keeps long forward-call chains off the compiler's call stack.
-fn reject_cycles(functions: &[Function], units: &[Unit]) -> Checked<Vec<usize>> {
+fn reject_cycles(units: &[Unit]) -> Checked<Vec<usize>> {
     let mut order = Vec::new();
     let ids: HashMap<_, _> = units
         .iter()
@@ -321,13 +383,13 @@ fn reject_cycles(functions: &[Function], units: &[Unit]) -> Checked<Vec<usize>> 
                 order.push(index);
             } else if !done.contains(&index) {
                 if !active.insert(index) {
-                    return Err(functions[index]
-                        .at
-                        .error("recursive call cycle unsupported"));
+                    return Err(units[index].at.error("recursive call cycle unsupported"));
                 }
                 work.push((index, true));
                 for inst in units[index].code.iter().rev() {
-                    if let Inst::Call(_, callee, _, _) = inst {
+                    if let Inst::Call(_, callee, _, _) = inst
+                        && crate::library::lookup(callee).is_none()
+                    {
                         work.push((ids[callee], false))
                     }
                 }

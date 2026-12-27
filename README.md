@@ -39,6 +39,19 @@ def double(x: i32) -> i32:
 
 The compiler checks the body for every input from 0 to 100 using integer bounds. Try changing the call in [answer.spy](examples/answer.spy) to `double(101)`. The caller now violates the contract. Changing the body to `return 0` still satisfies both output bounds, so a separate execution test checks the intended answer.
 
+## 🐍 Print UTF-8 text
+
+With GCC installed, build the [hello example](examples/hello.spy) and capture its exit status.
+
+```bash
+./target/release/spy build examples/hello.spy
+status=0
+./build/x86_64/direct/program || status=$?
+echo "$status"  # 42
+```
+
+The program prints `🐍 SPython #7`. The [standard library guide](doc/user/standard-library.md) covers text slicing, console and file I/O, numeric types and nested values.
+
 ## 🧱 Build a multi-file program
 
 ```bash
@@ -62,8 +75,9 @@ The first command traces `main -> work -> buffer_zeroed`. Compare [an inline are
 
 | Works in the preview | Planned for later editions |
 |---|---|
-| `i32`, `bool`, `let`, `var`, calls, branches and loops | Additional integer and floating-point types |
-| Local imports, public interfaces, structs, enums and scalar generic specialization | Package distribution, nested data types and broader generic bounds |
+| Signed and unsigned integers, `f32`, `f64`, `bool`, calls, branches and loops | Explicit conversions and wider container elements |
+| Static UTF-8 strings, checked text slicing and one-shot Linux I/O | Dynamic UTF-8 validation and persistent file handles |
+| Local imports, public interfaces, nested values and scalar generic specialization | Package distribution and broader generic bounds |
 | `Result`, `Option`, `try`, exhaustive `match`, checked arithmetic and `get` | Nested payloads |
 | Local arrays, shared views, exclusive edits and checked indexing | Disjoint mutable splits |
 | Buffer moves, local owning structs, multiple return origins, Linux allocation and `defer` | Passing owning structs by value and owner reassignment |

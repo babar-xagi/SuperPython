@@ -36,10 +36,10 @@ pub fn lex(source: &str, file: usize) -> Checked<Vec<Token<'_>>> {
         if let Some(i) = line.find(['\0', '\r']) {
             return Err(pos(i).error("invalid source character"));
         }
-        let code = line.split('#').next().unwrap_or_default();
+        let code = line;
         let bytes = code.as_bytes();
         let mut i = code.len() - code.trim_start_matches(' ').len();
-        if i == bytes.len() {
+        if i == bytes.len() || bytes[i] == b'#' {
             continue;
         }
         if closers.is_empty() {
@@ -67,6 +67,40 @@ pub fn lex(source: &str, file: usize) -> Checked<Vec<Token<'_>>> {
             i += 1;
             match ch {
                 b' ' => continue,
+                b'#' => break,
+                b'"' => loop {
+                    match bytes.get(i) {
+                        None => return Err(pos(start).error("unterminated string literal")),
+                        Some(b'"') => {
+                            i += 1;
+                            break;
+                        }
+                        Some(b'\\') => i += 2,
+                        Some(_) => i += 1,
+                    }
+                },
+                b'0'..=b'9' if !matches!(&bytes[start..], [b'0', b'x' | b'b', ..]) => {
+                    while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                    if bytes.get(i) == Some(&b'.')
+                        && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)
+                    {
+                        i += 1;
+                        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                            i += 1;
+                        }
+                        if matches!(bytes.get(i), Some(b'e' | b'E')) {
+                            i += 1;
+                            if matches!(bytes.get(i), Some(b'+' | b'-')) {
+                                i += 1;
+                            }
+                            while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                                i += 1;
+                            }
+                        }
+                    }
+                }
                 b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'0'..=b'9' => {
                     while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
                     {
@@ -83,7 +117,7 @@ pub fn lex(source: &str, file: usize) -> Checked<Vec<Token<'_>>> {
                 b'.' if bytes.get(i) == Some(&b'.') => i += 1,
                 b'-' if bytes.get(i) == Some(&b'>') => i += 1,
                 b'!' | b'=' | b'<' | b'>' if bytes.get(i) == Some(&b'=') => i += 1,
-                b'.' | b':' | b',' | b'+' | b'-' | b'*' | b'=' | b'<' | b'>' => {}
+                b'/' | b'.' | b':' | b',' | b'+' | b'-' | b'*' | b'=' | b'<' | b'>' => {}
                 b'\t' => return Err(pos(start).error("tabs are not allowed in source")),
                 _ => return Err(pos(start).error("unsupported character in expression")),
             }

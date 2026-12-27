@@ -1,9 +1,12 @@
 //! SPython compiler. Parsing, checking and emission are entirely in Rust.
 mod build;
 mod check;
+mod diagnostic;
 mod emit;
 mod explain;
 mod lexer;
+mod library;
+mod numeric;
 mod parser;
 mod syntax;
 
@@ -33,6 +36,9 @@ struct Cli {
     /// Refuse programs whose entry point requires allocation.
     #[arg(long)]
     deny_alloc: bool,
+    /// Include source context and a byte offset in JSON diagnostics.
+    #[arg(long)]
+    context: bool,
     /// Print one machine-readable report on stdout.
     #[arg(long)]
     json: bool,
@@ -49,17 +55,7 @@ fn compile(cli: &Cli) -> Result<Value, Value> {
     let units = project
         .parse(&cli.source, cli.source_dir.as_deref())
         .and_then(|()| check::analyze(&project.functions, &project.catalog))
-        .map_err(|d| {
-            let file = project
-                .files
-                .get(d.at.file)
-                .map(|f| &f.path)
-                .unwrap_or(&cli.source);
-            json!({
-                "ok": false, "source": file, "line": d.at.line,
-                "column": d.at.column, "message": d.message
-            })
-        })?;
+        .map_err(|d| diagnostic::render(cli, &project, d))?;
     if cli.function.is_some() && cli.command != "explain" {
         return Err(failure("--function applies to explain".into()));
     }
@@ -118,6 +114,13 @@ fn main() -> ExitCode {
             location.push_str(&format!(":{}:{}", report["line"], report["column"]));
         }
         eprintln!("{location}: {}", report["message"].as_str().unwrap());
+        if let Some(line) = report["context"]["source_line"].as_str() {
+            let column = report["context"]["caret_column"].as_u64().unwrap_or(1);
+            eprintln!(
+                "  | {line}\n  | {}^",
+                " ".repeat(column.saturating_sub(1) as usize)
+            );
+        }
     } else if cli.command == "explain" {
         explain::print(&report);
     } else if let Some(binary) = report["binary"].as_str() {

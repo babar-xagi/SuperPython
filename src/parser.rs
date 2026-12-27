@@ -3,6 +3,9 @@ use crate::lexer::{DEDENT, END, INDENT, NL, Token, lex};
 use crate::syntax::*;
 
 mod declarations;
+mod layout;
+mod literals;
+use crate::numeric::Number;
 mod project;
 pub use project::Project;
 use std::collections::{HashMap, HashSet};
@@ -35,6 +38,10 @@ struct Parser<'s> {
     scope: HashMap<String, String>,
     modules: HashSet<String>,
     params: HashMap<String, Atom>,
+    // A T inside Option[T], view[T] or a data layout needs a scalar
+    // payload. A bare T can additionally travel as a wide ABI value.
+    scalar_payload: bool,
+    extra: Option<Type>,
     catalog: Catalog,
 }
 
@@ -142,7 +149,9 @@ impl<'s> Parser<'s> {
                 | "unit"
                 | "Result"
                 | "Option"
-        ) || Atom::named(self.current().text).is_some()
+        ) || self.current().text == "str"
+            || Number::named(self.current().text).is_some()
+            || Atom::named(self.current().text).is_some()
         {
             return Err(self
                 .current()
@@ -164,6 +173,7 @@ impl<'s> Parser<'s> {
     }
     fn atom(&mut self, allow_error: bool) -> Checked<Atom> {
         let t = self.current();
+        self.scalar_payload |= self.params.contains_key(t.text);
         let a = self
             .params
             .get(t.text)
@@ -181,6 +191,17 @@ impl<'s> Parser<'s> {
         Ok(a)
     }
     fn ty(&mut self) -> Checked<Type> {
+        if let Some(atom) = self.params.get(self.current().text) {
+            self.index += 1;
+            return Ok(self.extra.unwrap_or_else(|| atom.ty()));
+        }
+        if self.take("str") {
+            return Ok(Type::Str);
+        }
+        if let Some(n) = Number::named(self.current().text) {
+            self.index += 1;
+            return Ok(Type::Number(n));
+        }
         if self.take("Allocator") {
             return Ok(Type::Allocator);
         }
@@ -245,7 +266,7 @@ impl<'s> Parser<'s> {
                 return Err(p.error("unit parameter unsupported"));
             }
             params.push((arg, ty));
-            if params.iter().map(|(_, t)| t.words()).sum::<usize>() > 6 {
+            if self.extra.is_none() && params.iter().map(|(_, t)| t.words()).sum::<usize>() > 6 {
                 return Err(p.error("parameters exceed six register words"));
             }
             if !self.take(",") {
@@ -335,6 +356,7 @@ impl<'s> Parser<'s> {
             });
         }
         Ok(Function {
+            on_demand: self.extra.is_some(),
             borrows,
             effects,
             public,
@@ -361,7 +383,8 @@ impl<'s> Parser<'s> {
         let ty = if head == "Array" {
             self.expect(",")?;
             let size = self.current();
-            let n = integer(size.text, false, size.at)?;
+            let n = i32::try_from(integer(size.text, false, size.at)?)
+                .map_err(|_| size.at.error("array size outside i32"))?;
             self.index += 1;
             Annotation::Array(elem, n as usize)
         } else {
@@ -514,7 +537,11 @@ impl<'s> Parser<'s> {
         let declared = mutable || self.take("let");
         let name = self.local_name()?;
         if !declared && self.take(".") {
-            let field = self.binding_name()?;
+            let mut field = self.binding_name()?;
+            while self.take(".") {
+                field.push('.');
+                field.push_str(&self.binding_name()?);
+            }
             self.expect("=")?;
             return Ok(Statement::FieldSet(name, field, self.expr(1, 0)?));
         }
@@ -565,6 +592,7 @@ impl<'s> Parser<'s> {
                 "+" => Op::Add,
                 "-" => Op::Sub,
                 "*" => Op::Mul,
+                "/" => Op::Div,
                 "<" => Op::Lt,
                 "<=" => Op::Le,
                 ">" => Op::Gt,
@@ -599,7 +627,11 @@ impl<'s> Parser<'s> {
 
     fn primary(&mut self, depth: usize) -> Checked<Expr> {
         let at = self.current().at;
-        let kind = if self.take("move") {
+        let kind = if self.current().text.starts_with('"') {
+            let value = literals::text(self.current())?;
+            self.index += 1;
+            ExprKind::Text(value)
+        } else if self.take("move") {
             let mut name = self.binding_name()?;
             if self.take(".") {
                 name.push('.');
@@ -633,7 +665,11 @@ impl<'s> Parser<'s> {
                 return Err(at.error("expected integer literal"));
             }
             self.index += 1;
-            ExprKind::Int(integer(text, neg, at)?)
+            if text.contains('.') {
+                ExprKind::Decimal(format!("{}{text}", if neg { "-" } else { "" }))
+            } else {
+                ExprKind::Int(integer(text, neg, at)?)
+            }
         } else {
             let path = self.qualified()?;
             let symbol = self.scope.get(&path).cloned();
@@ -721,7 +757,7 @@ impl<'s> Parser<'s> {
     }
 }
 
-fn integer(text: &str, negative: bool, at: Pos) -> Checked<i32> {
+fn integer(text: &str, negative: bool, at: Pos) -> Checked<i128> {
     let (radix, digits) = if let Some(s) = text.strip_prefix("0x") {
         (16, s)
     } else if let Some(s) = text.strip_prefix("0b") {
@@ -738,9 +774,11 @@ fn integer(text: &str, negative: bool, at: Pos) -> Checked<i32> {
     {
         return Err(at.error("invalid integer literal"));
     }
-    // Parse the magnitude in i64 so -2147483648 is legal.
-    let magnitude = i64::from_str_radix(&digits.replace('_', ""), radix)
-        .map_err(|_| at.error("literal outside i32"))?;
-    i32::try_from(if negative { -magnitude } else { magnitude })
-        .map_err(|_| at.error("literal outside i32"))
+    let magnitude = u64::from_str_radix(&digits.replace('_', ""), radix)
+        .map_err(|_| at.error("integer magnitude outside u64"))?;
+    Ok(if negative {
+        -i128::from(magnitude)
+    } else {
+        i128::from(magnitude)
+    })
 }

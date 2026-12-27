@@ -41,6 +41,7 @@ SPython is a statically typed general-purpose language for native applications, 
 | **P0 · Preview** | Single file, signed 32-bit arithmetic, booleans, typed locals, calls, terminal branches, literal range contracts | Implemented subset. See [frontend.py](../compiler/frontend.py) and [tests](../tests/test_compiler.py) |
 | **Rust preview beyond P0** | Mutable locals, branches, range and while loops, fixed arrays and local slices | [Native tests](../tests/native.rs). Uses `i32` indices and proof-required slicing pending `usize` and fallible borrowed slices |
 | **Rust typed errors** | Scalar `Result` and `Option`, `match`, `try`, checked arithmetic and `get` | [Backend and rejection tests](../tests/native/tagged.rs). Standard categories currently include `Overflow`, `Arithmetic`, `Bounds` and `AllocError` |
+| **Rust standard library preview** | Scalar widths, UTF-8 literals, nested records and Linux transfers | [Supported operations](user/standard-library.md) and [tests](../tests/native/standard.rs) |
 | **Rust data and modules preview** | Local imports, structs, enums, scalar generic specialization, buffer fields and explicit return origins | [Working syntax](user/data-and-modules.md) and [tests](../tests/native/data.rs) |
 | **Rust regions and effects preview** | Local generations, checked custom placement, effect contracts, hidden allocation detection and `spy explain` | [Working syntax](user/regions-and-effects.md) and [tests](../tests/native/regions.rs) |
 | **Rust ownership preview** | Buffer transfers, explicit allocation, last-use loans, borrowed functions and `defer` | [Implemented subset](user/ownership.md) and [tests](../tests/native/memory.rs) |
@@ -284,7 +285,7 @@ Postfix binds most tightly, then unary, multiplication, addition, comparison, `a
 
 ## 05 Modules
 
-> **Rust preview.** The [module loader](developer/data-and-modules.md) supports local source imports, aliases, visibility and `--source-dir`. It reserves `std`. A toolchain library, constants and library builds are future work.
+> **Rust preview.** The [module loader](developer/data-and-modules.md) supports local source imports, aliases, visibility and `--source-dir`. The compiler provides `std.text`, `std.io` and `std.fs`. Constants and library builds are future work.
 
 One file defines one module. The build command takes a root file and an optional source directory. By default the source directory is the root file's parent. `import math.vector as vec` resolves to `math/vector.spy` below that directory. Paths are case-sensitive. Reject ambiguous names, filesystem aliases for the same module, paths escaping the source root and cyclic imports. A compiler must diagnose a cycle with the import chain. There is no executable module initialization.
 
@@ -330,7 +331,7 @@ An expression has one static type after inference. Named types from different de
 
 ### Records, variants and generics
 
-> **Rust preview.** The [implemented subset](user/data-and-modules.md) supports one to four scalar fields, local buffer fields, zero or one scalar enum payload and up to two generic parameters ranging over `i32` and `bool`. Each supported combination is checked. The full bounds below describe Edition 1.
+> **Rust preview.** The [implemented subset](user/data-and-modules.md) supports nested values up to four cells, local buffer fields, optional enum payloads and up to two generic parameters over `i32` and `bool`. Single bare type parameters additionally specialize for the [new scalars and strings](user/standard-library.md). The full bounds below describe Edition 1.
 
 ```spy
 pub struct Point:
@@ -506,7 +507,7 @@ There are no implicit user callbacks for arithmetic, comparison, conversion, ite
 
 ### Errors are values
 
-> **Rust preview.** Success and presence payloads support `i32` and `bool`. Error payloads also support `Overflow`, `Arithmetic`, `Bounds`, `AllocError` and the standard `Error` union over these categories. Constructors, calls, local bindings, assignment, explicit propagation and exhaustive two-arm matches are implemented. See [working examples](user/typed-errors.md). User enums support a single optional scalar payload per variant. Additional standard categories and nested payloads remain Edition 1 targets.
+> **Rust preview.** Success and presence payloads support `i32` and `bool`. Error payloads also support `Overflow`, `Arithmetic`, `Bounds`, `AllocError`, `IoError` and the standard `Error` union over these categories. Constructors, calls, local bindings, assignment, explicit propagation and exhaustive two-arm matches are implemented. See [working examples](user/typed-errors.md). User enums support a single optional scalar payload per variant. Additional standard categories and nested payloads remain Edition 1 targets.
 
 `try expr` requires `expr` to have type `Result[T, E]` and the surrounding function to return a compatible Result. Success yields T. Failure returns the error immediately after the relevant cleanups. It cannot be used with Option or implicitly inserted by the compiler.
 
@@ -540,7 +541,7 @@ If a cleanup operation can fail, expose a separate explicit operation returning 
 
 ### Effect summaries and capabilities
 
-> **Rust preview.** Public definitions require a declared set. Private definitions can infer effects over acyclic calls and cleanup. Native operations introduce `alloc` and `free`. Other names propagate as declared bounds. See the [implementation](developer/regions-and-effects.md).
+> **Rust preview.** Public definitions require a declared set. Private definitions can infer effects over acyclic calls and cleanup. Native operations introduce `alloc`, `free`, `io` and `block`. Other names propagate as declared bounds. See the [implementation](developer/regions-and-effects.md).
 
 | Effect | Meaning | Required visible resource or operation |
 |---|---|---|
@@ -672,6 +673,8 @@ This is an illustrative external symbol. A real library definition and matching 
 The initial C ABI supports fixed-width integers, pointer-width integers, supported float types, raw pointers and unit returns. No generic or variadic signatures, borrowed language references, implicit string conversion, unwinding across the boundary or by-value language aggregates. String conversion must define encoding, termination, embedded NUL policy, allocation and ownership. A safe wrapper around external storage must establish lifetime, initialization, alignment, extent, aliasing and release obligations.
 
 ### Minimum standard library surface
+
+> **Rust preview.** [Current modules](user/standard-library.md) provide immutable static text, checked byte slicing and one-shot Linux I/O. Dynamic UTF-8 validation, formatting into arbitrary views and persistent handles below remain Edition 1 targets.
 
 | Area | Required operations and failure contract |
 |---|---|

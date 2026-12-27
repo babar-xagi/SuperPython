@@ -24,9 +24,9 @@ A build rechecks the dependency graph. It reuses existing per-function native ob
 
 ## 🧬 Specialization and representation
 
-The finite domain consists of two scalar types. For one or two parameters the parser checks two or four concrete declarations. Generic calls select a unique matching signature after lowering arguments once, with the expected return type when available. Each specialization goes through the ordinary checks, even when uncalled. This simplifies validation and costs extra compilation for unused bodies. There is no runtime type dictionary.
+The base domain consists of two scalar types. [Additional scalar and text candidates](standard-library.md) are lowered when called. For one or two parameters the parser checks two or four concrete declarations. Generic calls select a unique matching signature after lowering arguments once, with the expected return type when available. Each base specialization goes through the ordinary checks, even when uncalled. This simplifies validation and costs extra compilation for unused bodies. There is no runtime type dictionary.
 
-[Value lowering](../../src/check/lower/data.rs) uses a nominal layout index for each concrete data type. The preview ABI represents a copyable value as four 32-bit cells. Unused cells are zero. A struct stores fields in declaration order. An enum uses cell zero for a zero-based tag and cell one for the optional payload. A matching arm interprets the payload with the variant’s static type. The last exhaustive arm needs no discriminant test.
+[Value lowering](../../src/check/lower/data.rs) uses a nominal layout index for each concrete data type. The preview ABI represents a copyable value as four 32-bit cells. Unused cells are zero. A struct stores fields in declaration order. An enum uses cell zero for a zero-based tag and the following cells for the optional payload. A matching arm interprets the payload with the variant’s static type. The last exhaustive arm needs no discriminant test.
 
 | Instruction | Interpretation |
 |---|---|

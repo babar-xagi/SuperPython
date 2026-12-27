@@ -1,0 +1,17 @@
+import std.text
+
+def select[T: Copy](flag: bool, left: T, right: T) -> T effects():
+    if flag:
+        return left
+    return right
+
+def main() -> i32 effects():
+    let label = select(True, "ready", "waiting")
+    let limit: u64 = 18446744073709551615
+    let chosen = select(False, 0, limit)
+    let factor: f32 = select(True, 1.5, 0.0)
+    if text.equal(label, "ready"):
+        if chosen == limit:
+            if factor * 2.0 == 3.0:
+                return 42
+    return 1
