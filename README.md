@@ -26,6 +26,10 @@ status=0
 echo "$status"  # 42
 ```
 
+## ⚡ Incremental compilation
+
+Run `./target/release/spy build examples/answer.spy --json` twice. On the second build, look for `"exact":true` and `"linked":false`. Use `spy graph` to inspect dependencies and `spy check --incremental` to reuse successful function checks. See the [edit walkthrough](doc/user/incremental.md) and [timings for 2 and 100 modules](benchmarks/README.md).
+
 ## 🔎 What the compiler checks
 
 ```python
@@ -97,7 +101,7 @@ The first command traces `main -> work -> buffer_zeroed`. Compare [an inline are
 | Local arenas, custom placement, generation checks, effect inference and `spy explain` | General allocator hooks and cross-function regions |
 | Integer contracts and overflow checks | Optional formal proofs |
 | Direct x86-64 assembly, optimized C11 and AArch64 cross-builds | LLVM and device kernels |
-| Per-function object cache and JSON diagnostics | Incremental analysis and proof replay |
+| Semantic reuse, dependency graphs and parallel object builds | Incremental parsing and proof replay |
 
 The [language specification](doc/specification.md) describes both the preview and the planned language. This is experimental software. Use trusted source files, local toolchains and private build directories.
 

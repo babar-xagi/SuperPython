@@ -1,5 +1,7 @@
 # 📖 SPython user guide
 
+See [incremental builds](incremental.md) to trace dependencies, understand reuse and force a fresh compile.
+
 The Rust compiler supports [arrays, slices, mutation and loops](arrays-and-loops.md) and [typed errors and safe lookups](typed-errors.md) in addition to the scalar programs shared with the Python reference. Run all commands from the repository root. Examples use a Linux shell, including WSL Ubuntu.
 
 ## 1. Check your tools

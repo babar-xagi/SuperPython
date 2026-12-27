@@ -18,7 +18,7 @@ A reader should be able to find every operation that can acquire storage, transf
 | Explicit allocation | Require allocator arguments and visible allocation effects for growing operations | Proposed. Heap operations unavailable |
 | No hidden control flow | Explicit calls, branches and returns. No operator hooks, implicit exceptions or macro expansion | Implemented for the accepted subset |
 | No preprocessor or user macros | Fixed syntax. Future generics receive typed compile-time parameters | Implemented syntax restriction. Generics proposed |
-| Fast incremental compilation | Reuse independently generated object files | Implemented. Frontend and link still run |
+| Fast incremental compilation | Reuse verified functions, objects and links | Implemented in Rust. Sources still parse on every invocation |
 | Mathematical checks | Reject unproved arithmetic bounds and contracts | Implemented with closed integer intervals |
 | Formal correctness | Prove selected relations with independently checkable proof terms | Proposed |
 | AI agents | Data-only diagnostics and IR, read-only checking, no build hooks in source | Basic JSON implemented |
@@ -56,9 +56,9 @@ For instance, `x + 1` is safe in the branch `x < 0`, even with the full i32 inpu
 
 ### Incremental compilation
 
-The current object key depends on the emitted unit, tool command and tool version. All functions are rechecked, even on cache hits. A signature or contract edit can invalidate callers semantically without changing their machine instructions. A failed check stops the build. The cache assumes consistent local tools and trusted storage. It does not authenticate files or track every ambient toolchain change.
+The Rust [incremental compiler](incremental.md) distinguishes checked function results, emitted objects and link inputs. A changed contract can invalidate its callers even if identical machine instructions are emitted. The Python reference rechecks and relinks on each build.
 
-The next step is a dependency graph with separate identities for the public type, contract, layout, generic body and generated implementation. Callers consume only the facts they use. Inlining introduces a body dependency. Keep diagnostics keyed to the current source spans when reusing semantic results. Benchmark an empty cache, a no-change build, a leaf edit, an exported contract change and a target switch on identical hardware.
+Future inlining must add body dependencies. Finer layout invalidation and source-position remapping could reduce conservative misses. Compare fresh, unchanged, private edit and exported contract workloads with the [benchmark runner](../../benchmarks/README.md).
 
 ## 3. Memory architecture for systems programming · proposed
 

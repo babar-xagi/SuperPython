@@ -15,8 +15,9 @@ The [Edition 1 specification](doc/specification.md) defines the target language.
 | ✅ Rust · Standard library foundation | [Static UTF-8 text, scalar widths, nested data, Linux I/O and diagnostics](doc/user/standard-library.md) | Test both backends, invalid UTF-8 boundaries, numeric limits, I/O effects and short transfers |
 | ✅ Rust · Collections and file handles | [Integer vectors and maps, growable UTF-8, shared iteration and file ownership](doc/user/collections.md) | Reject stale views and leaked handles, verify allocation rollback, collisions, growth and both native backends |
 | ✅ Rust · Generic collections and transfers | [Cell types, system owner calls, file capabilities, regional collections and bounded library operations](doc/user/generic-collections.md) | Verify cross-module transfer, arena rollback, typed iteration, integer boundaries and rejection of stale or escaping owners |
+| ✅ Rust · Incremental builds | [Dependency graph, checked units, parallel objects and link reuse](doc/user/incremental.md) | Compare clean and edited builds, track tool changes and report two-module and 100-module timings |
 | Extended data and allocation | Wider payloads, aggregate elements, generic factories and region-aware calling conventions | Preserve ownership across aggregate calls and reject mismatched release capabilities |
-| Incremental analysis | Track dependencies across modules and toolchain changes | Match clean rebuilds after body, interface, contract and target edits |
+| Incremental analysis follow-up | Reuse parsed modules and reduce whole-snapshot I/O | Improve private edit latency on larger projects while preserving clean-build diagnostics |
 | Specialized profiles | Add system interfaces, scoped tasks, CUDA and optional proof replay separately | Pass each profile's acceptance tests, including device tests on real hardware |
 | Self-hosting | Build the compiler in SPython | Compare staged builds and run the same conformance suite on each stage |
 

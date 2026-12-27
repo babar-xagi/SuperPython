@@ -17,6 +17,7 @@ pub struct Source {
 #[derive(Default)]
 pub struct Project {
     pub files: Vec<Source>,
+    pub imports: HashMap<usize, std::collections::BTreeSet<String>>,
     pub functions: Vec<Function>,
     pub catalog: Catalog,
     root: PathBuf,
@@ -139,6 +140,12 @@ impl Project {
             {
                 return Err(site.error(format!("conflicting import {alias}")));
             }
+            let import = if parts[0] == "std" {
+                parts.join(".")
+            } else {
+                format!("{}.spy", parts.join("/"))
+            };
+            self.imports.entry(id).or_default().insert(import);
             let exports = if parts[0] == "std" {
                 let mut names = Names::new();
                 if parts.len() == 2 {

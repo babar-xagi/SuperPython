@@ -447,3 +447,6 @@ mod collections;
 
 #[path = "native/generic_collections.rs"]
 mod generic_collections;
+
+#[path = "native/incremental.rs"]
+mod incremental;

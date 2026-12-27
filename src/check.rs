@@ -2,6 +2,8 @@
 pub mod effects;
 mod flow;
 mod handling;
+mod incremental;
+pub use incremental::Incremental;
 mod lower;
 mod ownership;
 use crate::syntax::*;
@@ -10,7 +12,7 @@ use ownership::Place;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 struct Range {
     kind: Type,
     low: i128,
@@ -130,7 +132,7 @@ impl Range {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 struct Signature {
     failure: Option<Atom>,
     origins: Vec<usize>,
@@ -213,7 +215,7 @@ impl Signature {
 pub type Slot = usize;
 /// Offsets and lengths are immutable scalar slots. Capacity is the size of
 /// the original backing array, even for a slice of another slice.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Region {
     pub indirect: bool,
     pub elem: Type,
@@ -222,7 +224,7 @@ pub struct Region {
     pub offset: Slot,
     pub len: Slot,
 }
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Inst {
     Number(Slot, u64),
     Text(Slot, String),
@@ -277,7 +279,9 @@ pub enum Inst {
     Ret(Slot),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Unit {
+    #[serde(skip)] // Only needed during local flow verification.
     native_calls: HashMap<Slot, Signature>,
     pub handles: HashSet<Slot>,
     pub numbers: HashMap<Slot, crate::numeric::Number>,
@@ -303,7 +307,25 @@ pub struct Unit {
     pub code: Vec<Inst>,
 }
 
-pub fn analyze(functions: &[Function], catalog: &Catalog) -> Checked<Vec<Unit>> {
+impl Unit {
+    /// True marks a placement policy reference. A real policy call is
+    /// recorded separately when a bump is lowered.
+    pub fn dependencies(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.code.iter().filter_map(|inst| match inst {
+            Inst::Call(_, name, ..) => Some((name.as_str(), false)),
+            Inst::Arena {
+                policy: Some(name), ..
+            } => Some((name.as_str(), true)),
+            _ => None,
+        })
+    }
+}
+
+pub fn analyze(
+    functions: &[Function],
+    catalog: &Catalog,
+    incremental: &mut Incremental,
+) -> Checked<Vec<Unit>> {
     let mut signatures = HashMap::new();
     for f in crate::library::FUNCTIONS {
         signatures.insert(
@@ -340,6 +362,7 @@ pub fn analyze(functions: &[Function], catalog: &Catalog) -> Checked<Vec<Unit>> 
         }
         .error("expected def main() -> i32"));
     }
+    incremental.prepare(functions, catalog, &signatures);
     let mut units = Vec::new();
     let mut pending = std::collections::VecDeque::new();
     let mut candidates = HashMap::new();
@@ -356,10 +379,16 @@ pub fn analyze(functions: &[Function], catalog: &Catalog) -> Checked<Vec<Unit>> 
         if f.params.iter().map(|p| p.1.words()).sum::<usize>() > 6 {
             return Err(f.at.error("specialization exceeds six register words"));
         }
-        let (mut unit, positions) = lower::function(f, &signatures, catalog)?;
-        ownership::verify(&unit, &positions)?;
-        handling::verify(&unit, &positions)?;
-        flow::verify(&unit, &positions, &signatures)?;
+        let unit = if let Some(unit) = incremental.take(f) {
+            unit
+        } else {
+            let (mut unit, positions) = lower::function(f, &signatures, catalog)?;
+            ownership::verify(&unit, &positions)?;
+            handling::verify(&unit, &positions)?;
+            flow::verify(&unit, &positions, &signatures)?;
+            unit.positions = positions;
+            unit
+        };
         for inst in &unit.code {
             if let Inst::Call(_, name, ..) = inst
                 && let Some(next) = candidates.remove(name)
@@ -367,7 +396,6 @@ pub fn analyze(functions: &[Function], catalog: &Catalog) -> Checked<Vec<Unit>> 
                 pending.push_back(next);
             }
         }
-        unit.positions = positions;
         units.push(unit);
     }
     let order = reject_cycles(&units)?;

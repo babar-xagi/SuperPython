@@ -44,7 +44,7 @@ The cross-build uses `zig cc` with `aarch64-linux-musl`. It requires Zig on PATH
 
 The compiler forbids unsafe Rust. Its interval checker uses signed 64-bit intermediates because the product of two valid signed 32-bit inputs fits that domain. It checks each operation before its result can become an input to another operation. A comparison such as `x < 2147483647` narrows the true branch and its complement. Inspect [guard.spy](../../examples/guard.spy) and [overflow.spy](../../examples/overflow.spy) to see the difference.
 
-For a call the compiler checks arguments against declared input bounds, then uses only the declared return bounds. A stricter contract can therefore invalidate a client even if the client's instructions would be unchanged. The object cache is consulted only after successful analysis. Each invocation still parses, checks and links. Cache entries depend on emitted content, flags, compilation tool and reported version. Use a private output directory.
+For a call the compiler checks arguments against declared input bounds, then uses only the declared return bounds. A stricter contract can therefore invalidate a client even if the client's instructions would be unchanged. Every invocation parses current sources. A matching successful receipt allows `build` to skip local checks and linking. See [incremental compiler internals](incremental.md) for invalidation rules and output directory trust.
 
 ## 🔁 Follow a loop through the compiler
 

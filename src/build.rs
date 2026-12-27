@@ -1,5 +1,7 @@
 //! Linux object generation. No source evaluation or shell commands.
-use crate::{check::Unit, emit};
+mod receipt;
+use crate::{Cli, cache, check::Unit, emit};
+use receipt::Receipt;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -42,88 +44,203 @@ fn invoke(cmd: &mut Command) -> io::Result<Vec<u8>> {
 struct Tool {
     name: &'static str,
     flags: Vec<&'static str>,
-    version: Vec<u8>,
+    version: String,
 }
 impl Tool {
-    fn new(name: &'static str, flags: Vec<&'static str>) -> io::Result<Self> {
-        let version = invoke(Command::new(name).arg(if name == "zig" {
-            "version"
+    fn new(
+        name: &'static str,
+        flags: Vec<&'static str>,
+        versions: &mut std::collections::BTreeMap<String, String>,
+    ) -> io::Result<Self> {
+        let version = if let Some(id) = versions.get(name) {
+            id.clone()
         } else {
-            "--version"
-        }))?;
+            let id = cache::digest(&invoke(Command::new(name).arg(if name == "zig" {
+                "version"
+            } else {
+                "--version"
+            }))?);
+            versions.insert(name.to_owned(), id.clone());
+            id
+        };
         Ok(Self {
             name,
             flags,
             version,
         })
     }
-    fn object(
-        &self,
-        cache: &Path,
-        temp: &Path,
-        ext: &str,
-        source: &str,
-    ) -> io::Result<(PathBuf, bool)> {
-        // Include tool identity, target flags and emitted text. Callers still
-        // undergo full semantic checking on every invocation.
-        let mut hash = Sha256::new();
-        hash.update(format!("spy-p0-v1:{}:{:?}:{ext}:", self.name, self.flags));
-        hash.update(&self.version);
-        hash.update(source.as_bytes());
-        let object = cache.join(format!("{:x}.o", hash.finalize()));
-        if object.is_file() {
-            return Ok((object, false));
+}
+
+struct Job<'a> {
+    name: String,
+    tool: &'a Tool,
+    source: String,
+    ext: &'static str,
+    id: String,
+    // The checked link receipt already holds the expected object digest.
+    // Only older versions need a separate checksum file read.
+    expected: Option<String>,
+}
+
+struct Object {
+    path: PathBuf,
+    digest: String,
+    fresh: bool,
+}
+
+impl Job<'_> {
+    fn run(&self, dir: &Path, scratch: &Path, worker: usize, force: bool) -> io::Result<Object> {
+        let path = dir.join(format!("{}.o", self.id));
+        let checksum = path.with_extension("sum");
+        if !force
+            && let Some(expected) = self
+                .expected
+                .clone()
+                .or_else(|| cache::read::<String>(&checksum))
+            && receipt::regular_digest(&path).as_ref() == Some(&expected)
+        {
+            return Ok(Object {
+                path,
+                digest: expected,
+                fresh: false,
+            });
         }
-        let input = temp.join(format!("unit.{ext}"));
-        let out = temp.join("unit.o");
-        fs::write(&input, source)?;
+        let temp = scratch.join(format!("worker-{worker}"));
+        fs::create_dir(&temp)?;
+        let temp = Scratch(temp);
+        let input = temp.0.join(format!("unit.{}", self.ext));
+        let out = temp.0.join("unit.o");
+        fs::write(&input, &self.source)?;
         invoke(
-            Command::new(self.name)
-                .args(&self.flags)
+            Command::new(self.tool.name)
+                .args(&self.tool.flags)
                 .arg(input)
                 .arg("-o")
                 .arg(&out),
         )?;
-        fs::rename(out, &object)?;
-        Ok((object, true))
+        let digest = cache::digest(&fs::read(&out)?);
+        fs::rename(out, &path)?;
+        let _ = cache::write(&checksum, &digest);
+        Ok(Object {
+            path,
+            digest,
+            fresh: true,
+        })
     }
 }
 
-pub fn build(units: &[Unit], root: &Path, backend: &str, target: &str) -> io::Result<Value> {
+// Tool processes are independent. Accumulate in link order, keeping
+// diagnostic order and executable layout stable regardless of scheduling.
+fn objects(jobs: &[Job<'_>], dir: &Path, scratch: &Path, cli: &Cli) -> io::Result<Vec<Object>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let width = cli
+        .jobs
+        .map(usize::from)
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(4)
+        })
+        .min(jobs.len());
+    // Start likely misses first. While the assembler or C compiler runs,
+    // remaining workers can validate unchanged objects in parallel.
+    let mut order: Vec<_> = (0..jobs.len()).collect();
+    order.sort_by_key(|&i| jobs[i].expected.is_some());
+    let next = AtomicUsize::new(0);
+    let mut results: Vec<_> = std::thread::scope(|scope| {
+        let mut workers = Vec::new();
+        for worker in 0..width {
+            let next = &next;
+            let order = &order;
+            workers.push(scope.spawn(move || {
+                let mut local = Vec::new();
+                loop {
+                    let slot = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&index) = order.get(slot) else { break };
+                    local.push((
+                        index,
+                        jobs[index].run(dir, scratch, worker, cli.no_incremental),
+                    ));
+                }
+                local
+            }));
+        }
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().expect("object worker"))
+            .collect()
+    });
+    results.sort_by_key(|(i, _)| *i);
+    results.into_iter().map(|(_, r)| r).collect()
+}
+
+pub fn warm(cli: &Cli, revision: &str) -> Option<Value> {
+    let folder = cli.out_dir.join(&cli.target).join(&cli.backend);
+    let receipt: Receipt = cache::read(&folder.join("link.cache"))?;
+    if receipt.revision != revision
+        || receipt.tools != receipt::tools(cli.target == "aarch64", receipt.with_cc)?
+        || !receipt::matches(&folder, &receipt)
+    {
+        return None;
+    }
+    let path = folder.join("program").canonicalize().ok()?;
+    Some(
+        json!({"ok":true,"functions":receipt.functions,"compiled":[],"reused":receipt.objects.len(),"binary":path,
+        "incremental":{"linked":false,"exact":true,"checked":[],"reused":receipt.functions,"invalidated":{}}}),
+    )
+}
+
+pub fn build(units: &[Unit], cli: &Cli, revision: &str) -> io::Result<Value> {
+    let backend = cli.backend.as_str();
+    let target = cli.target.as_str();
     let arm = target == "aarch64";
     if arm && backend == "direct" {
         return Err(io::Error::other("select --backend opt for aarch64"));
     }
-    let folder = root.join(target).join(backend);
-    let cache = folder.join("objects");
-    fs::create_dir_all(&cache)?;
+    let folder = cli.out_dir.join(target).join(backend);
+    let dir = folder.join("objects");
+    fs::create_dir_all(&dir)?;
     let scratch = folder.join(format!(".spy-{}", std::process::id()));
     fs::create_dir(&scratch)?;
     let scratch = Scratch(scratch);
     let cross = ["cc", "-target", "aarch64-linux-musl"];
+    // One pass over the IR selects the required runtime groups.
+    use crate::check::Inst;
+    let (mut text, mut io, mut collections, mut memory) = (false, false, false, false);
+    for inst in units.iter().flat_map(|unit| &unit.code) {
+        match inst {
+            Inst::Allocate(..) | Inst::Release(_) => memory = true,
+            Inst::RegionStorage(..) => collections = true,
+            Inst::Call(_, symbol, ..) => match crate::library::lookup(symbol).map(|f| f.module) {
+                Some("text") => text = true,
+                Some("io" | "fs") => io = true,
+                Some("vec" | "map" | "string") => collections = true,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    let with_cc = backend == "opt" || text || io || collections;
+    let stamps = receipt::tools(arm, with_cc);
+    let previous = if cli.no_incremental {
+        None
+    } else {
+        cache::read::<Receipt>(&folder.join("link.cache"))
+            .filter(|r| Some(&r.tools) == stamps.as_ref())
+    };
+    let mut versions = previous
+        .as_ref()
+        .map(|r| r.versions.clone())
+        .unwrap_or_default();
     let (assembler, start) = if arm {
         (
-            Tool::new("zig", [cross.as_slice(), &["-c"]].concat())?,
+            Tool::new("zig", [cross.as_slice(), &["-c"]].concat(), &mut versions)?,
             ARM_START,
         )
     } else {
-        (Tool::new("as", vec!["--64"])?, X86_START)
+        (Tool::new("as", vec!["--64"], &mut versions)?, X86_START)
     };
-    let needs = |module: &str| {
-        units.iter().any(|u|u.code.iter().any(|inst|
-        matches!(inst,crate::check::Inst::Call(_,s,..) if crate::library::lookup(s).is_some_and(|f|f.module==module))))
-    };
-    let text = needs("text");
-    let io = needs("io") || needs("fs");
-    let collections = needs("vec")
-        || needs("map")
-        || needs("string")
-        || units.iter().any(|u| {
-            u.code
-                .iter()
-                .any(|i| matches!(i, crate::check::Inst::RegionStorage(..)))
-        });
-    let compiler = if backend == "opt" || text || io || collections {
+    let compiler = if with_cc {
         let mut flags = if arm { cross.to_vec() } else { Vec::new() };
         flags.extend([
             "-std=c11",
@@ -135,44 +252,55 @@ pub fn build(units: &[Unit], root: &Path, backend: &str, target: &str) -> io::Re
             "-fno-asynchronous-unwind-tables",
             "-c",
         ]);
-        Some(Tool::new(if arm { "zig" } else { "gcc" }, flags)?)
+        Some(Tool::new(
+            if arm { "zig" } else { "gcc" },
+            flags,
+            &mut versions,
+        )?)
     } else {
         None
     };
-    let mut objects = Vec::new();
-    let mut compiled = Vec::new();
-    let mut add = |name: &str, tool: &Tool, ext: &str, source: &str| -> io::Result<()> {
-        let (object, fresh) = tool.object(&cache, &scratch.0, ext, source)?;
-        objects.push(object);
-        if fresh {
-            compiled.push(name.to_owned());
-        }
-        Ok(())
-    };
-    add("_start", &assembler, "s", start)?;
+
+    let mut jobs = Vec::new();
+    fn schedule<'a>(
+        jobs: &mut Vec<Job<'a>>,
+        stamps: &Option<String>,
+        name: &str,
+        tool: &'a Tool,
+        ext: &'static str,
+        source: &str,
+    ) {
+        let mut hash = Sha256::new();
+        hash.update(cache::BUILD_ID);
+        hash.update(format!("{}:{:?}:{ext}:{stamps:?}", tool.name, tool.flags));
+        hash.update(&tool.version);
+        hash.update(source.as_bytes());
+        jobs.push(Job {
+            name: name.into(),
+            tool,
+            ext,
+            source: source.to_owned(),
+            id: format!("{:x}", hash.finalize()),
+            expected: None,
+        });
+    }
+    schedule(&mut jobs, &stamps, "_start", &assembler, "s", start);
     // Keep allocation support out of programs that never need it.
-    if collections
-        || units.iter().any(|u| {
-            u.code.iter().any(|i| {
-                matches!(
-                    i,
-                    crate::check::Inst::Allocate(..) | crate::check::Inst::Release(_)
-                )
-            })
-        })
-    {
+    if collections || memory {
         let source = if arm {
             include_str!("runtime/aarch64.s")
         } else {
             include_str!("runtime/x86_64.s")
         };
-        add("_memory", &assembler, "s", source)?;
+        schedule(&mut jobs, &stamps, "_memory", &assembler, "s", source);
     }
     // Direct output remains assembly. Only programs that call the trusted
     // library require a C toolchain to compile its freestanding helpers.
     if let Some(cc) = &compiler {
         if collections {
-            add(
+            schedule(
+                &mut jobs,
+                &stamps,
                 "_collections",
                 cc,
                 "c",
@@ -184,24 +312,61 @@ pub fn build(units: &[Unit], root: &Path, backend: &str, target: &str) -> io::Re
                 } else {
                     include_str!("runtime/collections.c")
                 },
-            )?;
+            );
         }
         if text {
-            add("_text", cc, "c", include_str!("runtime/text.c"))?;
+            schedule(
+                &mut jobs,
+                &stamps,
+                "_text",
+                cc,
+                "c",
+                include_str!("runtime/text.c"),
+            );
         }
         if io {
-            add("_io", cc, "c", include_str!("runtime/io.c"))?;
+            schedule(
+                &mut jobs,
+                &stamps,
+                "_io",
+                cc,
+                "c",
+                include_str!("runtime/io.c"),
+            );
         }
     }
     for unit in units {
         if let Some(cc) = &compiler
             && backend == "opt"
         {
-            add(&unit.name, cc, "c", &emit::c11(unit))?;
+            schedule(&mut jobs, &stamps, &unit.name, cc, "c", &emit::c11(unit));
         } else {
-            add(&unit.name, &assembler, "s", &emit::asm(unit))?;
+            schedule(
+                &mut jobs,
+                &stamps,
+                &unit.name,
+                &assembler,
+                "s",
+                &emit::asm(unit),
+            );
         }
     }
+    if let Some(receipt) = &previous {
+        let digests: std::collections::HashMap<_, _> = receipt
+            .objects
+            .iter()
+            .map(|(id, digest)| (id, digest))
+            .collect();
+        for job in &mut jobs {
+            job.expected = digests.get(&job.id).copied().cloned();
+        }
+    }
+    let objects = objects(&jobs, &dir, &scratch.0, cli)?;
+    let compiled: Vec<_> = jobs
+        .iter()
+        .zip(&objects)
+        .filter_map(|(j, o)| o.fresh.then_some(&j.name))
+        .collect();
     let mut linker = if arm {
         Command::new("zig")
     } else {
@@ -214,11 +379,43 @@ pub fn build(units: &[Unit], root: &Path, backend: &str, target: &str) -> io::Re
     } else {
         linker.args(["-static", "-z", "noexecstack", "-e", "_start"]);
     }
-    let temp = scratch.0.join("program");
-    invoke(linker.args(&objects).arg("-o").arg(&temp))?;
     let binary = folder.join("program");
-    fs::rename(temp, &binary)?;
+    let inputs: Vec<_> = jobs
+        .iter()
+        .zip(&objects)
+        .map(|(j, o)| (j.id.clone(), o.digest.clone()))
+        .collect();
+    // Contract edits can change a proof without changing a machine instruction.
+    let up_to_date =
+        previous.filter(|r| r.objects == inputs && receipt::binary_matches(&folder, r));
+    let linked = up_to_date.is_none();
+    let digest = if let Some(previous) = up_to_date {
+        previous.binary
+    } else {
+        let temp = scratch.0.join("program");
+        invoke(
+            linker
+                .args(objects.iter().map(|o| &o.path))
+                .arg("-o")
+                .arg(&temp),
+        )?;
+        let digest = cache::digest(&fs::read(&temp)?);
+        fs::rename(temp, &binary)?;
+        digest
+    };
+    if let Some(tools) = stamps {
+        let receipt = Receipt {
+            revision: revision.to_owned(),
+            tools,
+            with_cc,
+            versions,
+            functions: units.iter().map(|u| u.name.clone()).collect(),
+            objects: inputs,
+            binary: digest,
+        };
+        let _ = cache::write(&folder.join("link.cache"), &receipt);
+    }
     Ok(
-        json!({"binary":binary.canonicalize()?,"compiled":compiled,"reused":objects.len()-compiled.len()}),
+        json!({"binary":binary.canonicalize()?,"compiled":compiled,"reused":objects.len()-compiled.len(),"linked":linked}),
     )
 }

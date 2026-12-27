@@ -1,6 +1,6 @@
 # 🧰 Command reference
 
-Run `cargo build --release --locked`, then invoke `./target/release/spy COMMAND FILE.spy` from the root. The Python reference accepts `python3 spc.py COMMAND FILE.spy`. Both support the P0 commands in the table. The Rust compiler also supports `explain`. The `verify` command remains planned.
+Run `cargo build --release --locked`, then invoke `./target/release/spy COMMAND FILE.spy` from the root. The Python reference accepts `python3 spc.py COMMAND FILE.spy`. Both support the P0 commands in the table. The Rust compiler also supports `explain` and `graph`. The `verify` command remains planned.
 
 | Command | Result |
 |---|---|
@@ -9,7 +9,8 @@ Run `cargo build --release --locked`, then invoke `./target/release/spy COMMAND 
 | `asm` | Show individual x86-64 assembly units |
 | `c` | Show individual C11 units |
 | `explain` (Rust) | Report effects, memory, control flow and cleanup evidence without execution |
-| `build` | Compile and link a static Linux executable |
+| `build` | Produce a static Linux executable. Rust reuses checked functions, objects and link outputs by default |
+| `graph` (Rust) | Print resolved imports, function calls, policy references and dependents as JSON |
 
 ```bash
 ./target/release/spy check examples/answer.spy --json
@@ -62,7 +63,7 @@ A new successful link replaces the program at the same path. Give different proj
 
 ## JSON and errors
 
-`--json` emits a single JSON result on stdout after argument parsing. Successful results contain `ok` and `functions`. The `ir`, `asm` and `c` commands add `units`. Rust `explain` returns a source revision and per-function effects and evidence. Builds add `binary`, `compiled` and `reused`. The entry shim counts as one object. The frontend still checks every function and the linker still runs on a cache hit.
+`--json` emits a single JSON result on stdout after argument parsing. Successful results contain `ok` and `functions`. The `ir`, `asm` and `c` commands add `units`. Rust `explain` returns a source revision and per-function effects and evidence. Builds add `binary`, `compiled` and `reused`. The entry shim counts as one object. The Rust [incremental build guide](incremental.md) covers `--jobs`, `--no-incremental`, `check --incremental` and the nested `incremental` report. The Python reference rechecks and relinks each time.
 
 | Exit | Meaning |
 |---|---|

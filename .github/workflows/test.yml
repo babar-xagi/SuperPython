@@ -32,3 +32,7 @@ jobs:
           python3 tests/parity.py target/release/spy
           python3 benchmarks/build.py --spy target/release/spy --runs 1
           python3 benchmarks/build.py --spy target/release/spy --backend opt --runs 1
+      - name: Verify incremental edits and executable results
+        run: |
+          python3 benchmarks/incremental.py --runs 1 --functions 6
+          python3 benchmarks/incremental.py --runs 1 --functions 6 --backend opt

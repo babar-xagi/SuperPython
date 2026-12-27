@@ -4,7 +4,7 @@
 use super::*;
 use std::collections::{BTreeSet, VecDeque};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Event {
     Open(usize),
     Read(usize),
@@ -14,6 +14,7 @@ pub enum Event {
     Finish(usize),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Place {
     pub resource: Option<Resource>,
     pub arena: Option<usize>,

@@ -791,6 +791,8 @@ Both P0 compilers use C11 through GCC or Zig CC for optimized builds. LLVM is th
 
 ## 15 Incremental builds
 
+**Implementation status.** The [Milestone 10 Rust compiler](developer/incremental.md) implements checked-unit reuse, resolved graph inspection, parallel native objects and link receipts. It still parses the whole project and conservatively invalidates shared layouts and specialization sets. The following design also covers future queries and daemon behavior.
+
 ### Dependency model
 
 A build is a graph of queries over an immutable source and toolchain snapshot. Each query produces a value, a fingerprint of its observable result and the set of inputs it actually read. A source edit may require re-running a query without invalidating all its clients. Stop propagation when the relevant output fingerprint is unchanged.

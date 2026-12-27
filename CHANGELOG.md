@@ -1,5 +1,12 @@
 # 📝 Changelog
 
+## Rust milestone 10 · Incremental compilation
+
+- Added [`spy graph` and incremental checks](doc/user/incremental.md) with import, concrete call, reverse and allocator policy edges.
+- Cached checked units by resolved definition and consumed interfaces. Revalidated transitive effects, ownership dependencies and allocation policy on edits.
+- Added bounded parallel native compilation, object integrity checks, toolchain tracking and link reuse. Added `--no-incremental` and `--jobs`.
+- Added [regression tests](tests/native/incremental.rs), [compiler notes](doc/developer/incremental.md) and [paired measurements](benchmarks/README.md) including slower private edits on two workloads.
+
 ## Rust milestone 9 · Generic collections, transfers and allocator integration
 
 - Added [generic collections](doc/user/generic-collections.md) over `bool`, `i8`, `u8`, `i16`, `u16`, `i32` and `u32`. The original constructor defaults remain valid. Added matching scalar success payloads and typed iteration.

@@ -1,5 +1,5 @@
 //! Source-level representation. Every diagnostic refers to one-based source positions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Pos {
     pub file: usize,
     pub line: usize,
@@ -23,7 +23,7 @@ impl Pos {
 
 pub type Checked<T> = Result<T, Diagnostic>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Resource {
     Vec(Atom),
     String,
@@ -32,7 +32,7 @@ pub enum Resource {
     Writer,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Type {
     // Linear transport words are never ordinary source scalars.
     Handle(Resource),
@@ -52,7 +52,7 @@ pub enum Type {
 
 /// One-word payloads in the preview. Standard errors carry a distinct
 /// category code even after propagation into Error.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Atom {
     Integer(crate::numeric::Number),
     I32,
@@ -123,7 +123,7 @@ impl Type {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Math {
     Add,
     Sub,
@@ -150,7 +150,7 @@ impl Math {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Op {
     Add,
     Sub,
@@ -208,12 +208,12 @@ impl Op {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Expr {
     pub at: Pos,
     pub kind: ExprKind,
 }
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub enum ExprKind {
     New(Resource, String, Vec<Expr>),
     Field(Box<Expr>, String),
@@ -244,12 +244,13 @@ impl Expr {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct Contract {
     pub at: Pos,
     pub post: bool,
     pub condition: Expr,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum Annotation {
     File,
     Arena,
@@ -258,14 +259,17 @@ pub enum Annotation {
     View(Type, bool),
     Reference(Type, bool),
 }
+#[derive(serde::Serialize)]
 pub struct Block {
     pub statements: Vec<Stmt>,
     pub end: Pos,
 }
+#[derive(serde::Serialize)]
 pub struct Stmt {
     pub at: Pos,
     pub kind: Statement,
 }
+#[derive(serde::Serialize)]
 pub struct Case {
     pub payload: bool,
     pub at: Pos,
@@ -273,6 +277,7 @@ pub struct Case {
     pub binding: Option<String>,
     pub body: Block,
 }
+#[derive(serde::Serialize)]
 pub enum Statement {
     FieldSet(String, String, Expr),
     Invoke(Expr, bool),
@@ -292,6 +297,7 @@ pub enum Statement {
     Continue,
     Pass,
 }
+#[derive(serde::Serialize)]
 pub struct Function {
     pub on_demand: bool,
     pub failure: Option<Atom>,
@@ -320,6 +326,7 @@ pub struct Catalog {
     pub generics: std::collections::HashMap<String, Vec<String>>,
 }
 
+#[derive(serde::Serialize)]
 pub struct Layout {
     pub at: Pos,
     pub width: usize,
