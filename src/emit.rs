@@ -14,6 +14,7 @@ pub fn ir(unit: &Unit) -> Value {
                 Number(d, bits) => json!(["number", d, format!("{:?}", unit.numbers[d]), bits]),
                 Text(d, s) => json!(["str", d, s]),
                 TextLen(d, s) => json!(["byte_len", d, s]),
+                HandleValid(d, s) => json!(["valid_owner", d, s]),
                 TextValid(d, s) => json!(["valid_slice", d, s]),
                 Aggregate(d, fields) => json!(["aggregate", d, fields]),
                 Project(d, v, i, _) => json!(["field", d, v, i]),
@@ -151,7 +152,9 @@ fn bytes(text: &str) -> String {
 
 pub fn c11(unit: &Unit) -> String {
     let mut out = String::from("_Static_assert(sizeof(int) == 4, \"requires a 32-bit int\");\n");
-    let wide = |v: &Slot| unit.tagged.contains_key(v) || unit.numbers.contains_key(v);
+    let wide = |v: &Slot| {
+        unit.tagged.contains_key(v) || unit.numbers.contains_key(v) || unit.handles.contains(v)
+    };
     let ty = |t: Type| {
         if t == Type::Str {
             "spy_text"
@@ -217,6 +220,7 @@ pub fn c11(unit: &Unit) -> String {
                 writeln!(out,"  spy_text v{d} = {{ text{d}, {} }};",text.len())
             }
             TextLen(d,v)=>writeln!(out,"  int v{d} = v{v}.n;"),
+            HandleValid(d,v)=>writeln!(out,"  int v{d} = v{v} != 0;"),
             TextValid(d,v)=>writeln!(out,"  int v{d} = v{v}.n >= 0;"),
             Aggregate(d, fields) => {
                 let items = fields.iter().map(|v| format!("v{v}")).collect::<Vec<_>>().join(", ");
@@ -371,7 +375,9 @@ fn math_asm(out: &mut String, d: Slot, op: Math, a: Slot, b: Slot) -> std::fmt::
 }
 
 pub fn asm(unit: &Unit) -> String {
-    let wide = |v: &Slot| unit.tagged.contains_key(v) || unit.numbers.contains_key(v);
+    let wide = |v: &Slot| {
+        unit.tagged.contains_key(v) || unit.numbers.contains_key(v) || unit.handles.contains(v)
+    };
     // System V requires a 16-byte aligned stack before a call. The saved
     // frame pointer balances the incoming return address.
     let size = (unit.slots * 4).next_multiple_of(16);
@@ -401,6 +407,12 @@ pub fn asm(unit: &Unit) -> String {
                 )
             }
             TextLen(d, v) => writeln!(out, "mov eax, {}\nmov {}, eax", mem(*v + 1), mem(*d)),
+            HandleValid(d, v) => writeln!(
+                out,
+                "cmp {}, 0\nsetne al\nmovzx eax, al\nmov {}, eax",
+                pair(*v),
+                mem(*d)
+            ),
             TextValid(d, v) => writeln!(
                 out,
                 "cmp {}, 0\nsetge al\nmovzx eax, al\nmov {}, eax",

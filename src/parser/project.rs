@@ -142,6 +142,11 @@ impl Project {
             let exports = if parts[0] == "std" {
                 let mut names = Names::new();
                 if parts.len() == 2 {
+                    for &(module, member, symbol) in crate::library::ITERATORS {
+                        if module == parts[1] {
+                            names.insert(member.into(), symbol.into());
+                        }
+                    }
                     for f in crate::library::FUNCTIONS
                         .iter()
                         .filter(|f| f.module == parts[1])

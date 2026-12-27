@@ -15,6 +15,7 @@ pub enum Event {
 }
 
 pub struct Place {
+    pub resource: Option<Resource>,
     pub arena: Option<usize>,
     pub at: Pos,
     pub root: usize,
@@ -126,9 +127,18 @@ fn owners(u: &Unit, at: &[Pos], succ: &[Vec<usize>]) -> Checked<()> {
     incoming[0] = vec![DEAD; ids.len()];
     let mut queue = VecDeque::from([0]);
     let leak = |id: usize| {
-        u.places[id]
-            .at
-            .error("unreleased Buffer: move, release or defer cleanup on every exit")
+        let place = &u.places[id];
+        match place.resource {
+            Some(Resource::File) => place
+                .at
+                .error("unclosed File: call fs.close(move file) on every exit"),
+            Some(kind) => place.at.error(format!(
+                "unreleased {kind:?}: release or defer cleanup on every exit"
+            )),
+            None => place
+                .at
+                .error("unreleased Buffer: move, release or defer cleanup on every exit"),
+        }
     };
     while let Some(pc) = queue.pop_front() {
         let mut state = incoming[pc].clone();
@@ -158,7 +168,12 @@ fn owners(u: &Unit, at: &[Pos], succ: &[Vec<usize>]) -> Checked<()> {
                         *s = LIVE;
                     }
                     _ if *s & DEAD != 0 => {
-                        return Err(at[pc].error("use after move or release of Buffer"));
+                        let kind = match u.places[id].resource {
+                            Some(Resource::File) => "use after move or close of File",
+                            Some(_) => "use after move or release of collection",
+                            None => "use after move or release of Buffer",
+                        };
+                        return Err(at[pc].error(kind));
                     }
                     Read(_) | Write(_) => {}
                     Finish(_) if *s == LOCKED => *s = DEAD,

@@ -35,7 +35,14 @@ impl Range {
                 self.low
             },
             high: if next.high > self.high {
-                full.high
+                // A guarded outer i32 counter is at most MAX - 1. Preserve
+                // that threshold across nested loop widening. If a later
+                // path can actually reach MAX, widen again to the full type.
+                if self.kind == Type::I32 && next.high < full.high {
+                    full.high - 1
+                } else {
+                    full.high
+                }
             } else {
                 self.high
             },
@@ -223,7 +230,7 @@ pub(super) fn verify(
                     high: i32::MAX.into(),
                 }
             }
-            TextValid(d, _) => s[*d] = Range::full(Type::Bool),
+            HandleValid(d, _) | TextValid(d, _) => s[*d] = Range::full(Type::Bool),
             Aggregate(d, fields) => {
                 s[*d] = Range::full(unit.data[d]);
                 for i in 0..4 {

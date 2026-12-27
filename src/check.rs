@@ -43,7 +43,7 @@ impl Range {
             Type::Bool | Type::Option(_) | Type::Result(..) => (0, 1),
             Type::Fault(_) => (1, 5),
             Type::Number(n) => n.limits(),
-            Type::Str => (0, 0),
+            Type::Handle(_) | Type::Str => (0, 0),
             Type::Data(_) | Type::Unit | Type::View(..) | Type::Buffer => (0, 0),
             Type::Allocator => (i32::MIN as i128, i32::MAX as i128),
         };
@@ -224,6 +224,7 @@ pub enum Inst {
     Text(Slot, String),
     TextLen(Slot, Slot),
     TextValid(Slot, Slot),
+    HandleValid(Slot, Slot),
     Aggregate(Slot, Vec<Slot>),
     Project(Slot, Slot, usize, Type),
     Update(Slot, usize, Slot),
@@ -270,6 +271,7 @@ pub enum Inst {
 }
 
 pub struct Unit {
+    pub handles: HashSet<Slot>,
     pub numbers: HashMap<Slot, crate::numeric::Number>,
     pub origins: Vec<String>,
     pub data: HashMap<Slot, Type>,

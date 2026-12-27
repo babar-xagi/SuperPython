@@ -36,7 +36,12 @@ impl Lower<'_> {
                     .ok_or_else(|| arg.at.error("some expects i32 or bool"))?,
             ),
             ("ok", Some(ty @ Type::Result(t, _))) if kind == t.ty() => ty,
-            ("err", Some(ty @ Type::Result(_, err))) if kind == err.ty() => ty,
+            ("err", Some(ty @ Type::Result(_, err)))
+                if kind == err.ty()
+                    || matches!(kind, Type::Fault(source) if source.propagates_to(err)) =>
+            {
+                ty
+            }
             ("ok" | "err", Some(Type::Result(..))) => {
                 return Err(arg.at.error("incorrect Result payload type"));
             }
@@ -78,6 +83,7 @@ impl Lower<'_> {
                 };
                 self.borrow(named(a)?, false, None, env, source.at)?
             }
+            ExprKind::Call(name, _) if name == "__std_vec_view" => self.memory_expr(source, env)?,
             _ => sequence(env, named(source)?, false, source.at)?,
         };
         let i = self.integer(index, env)?;

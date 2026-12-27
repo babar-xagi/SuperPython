@@ -74,6 +74,7 @@ def main() -> i32:
 - `some(42)` infers `Option[i32]`. For an empty value supply context, for example `let item: Option[bool] = none()`.
 - `ok(value)` and `err(reason)` use the declared return type, a parameter, an annotated binding or the type of an assignment target. For example, `let r: Result[i32, i32] = err(7)` stores a custom integer error.
 - `try expr` evaluates its operand once. Success yields the payload. Failure returns immediately from the enclosing function. The error types must match, or the function can widen `Overflow`, `Arithmetic`, `Bounds`, `AllocError` or `IoError` into `Error`. A custom `i32` or `bool` error requires the identical type. `try` cannot unwrap an `Option`.
+- An explicit `return err(Bounds)` can also widen the category into a declared `Error` result. See [collections](collections.md) for fallible owner bindings and their cleanup requirements.
 - `match` is a statement. It evaluates its subject once and requires exactly one case for each variant. Either order works. Payload bindings are immutable and local to the case. Use `err(_)` or `some(_)` to discard a payload explicitly. The absent case is `none()`.
 - A `Result` must be matched, propagated, returned or passed to a function that handles it. Copying into another binding transfers that obligation. Overwriting or dropping an unhandled result is a compile error, including on early exits. Option values may be unused.
 

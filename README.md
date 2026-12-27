@@ -52,6 +52,16 @@ echo "$status"  # 42
 
 The program prints `🐍 SPython #7`. The [standard library guide](doc/user/standard-library.md) covers text slicing, console and file I/O, numeric types and nested values.
 
+## 🧰 Grow collections explicitly
+
+[Collections and handles](doc/user/collections.md) introduces `Vec[i32]`, owned UTF-8 `String`, `HashMap[i32, i32]`, checked iteration and persistent Linux files. The [scores example](examples/collections.spy) reserves space before pushing a second element. Inspect its effects and cleanup paths with GCC installed for native builds.
+
+```bash
+./target/release/spy explain examples/collections.spy --function total
+./target/release/spy build examples/collections.spy --backend opt
+./target/release/spy check examples/handles.spy --deny-alloc
+```
+
 ## 🧱 Build a multi-file program
 
 ```bash
@@ -76,7 +86,8 @@ The first command traces `main -> work -> buffer_zeroed`. Compare [an inline are
 | Works in the preview | Planned for later editions |
 |---|---|
 | Signed and unsigned integers, `f32`, `f64`, `bool`, calls, branches and loops | Explicit conversions and wider container elements |
-| Static UTF-8 strings, checked text slicing and one-shot Linux I/O | Dynamic UTF-8 validation and persistent file handles |
+| Static and growable UTF-8 strings, checked slicing and Linux file handles | Validation of arbitrary byte inputs and file seeking |
+| Integer vectors and maps, shared views and iteration | Generic containers and mutable iterators |
 | Local imports, public interfaces, nested values and scalar generic specialization | Package distribution and broader generic bounds |
 | `Result`, `Option`, `try`, exhaustive `match`, checked arithmetic and `get` | Nested payloads |
 | Local arrays, shared views, exclusive edits and checked indexing | Disjoint mutable splits |

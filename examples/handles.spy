@@ -1,0 +1,41 @@
+# Run in an empty directory. Existing files are never overwritten.
+import std.fs
+
+def save(path: str) -> Result[i32, IoError] effects(io, block):
+    let file: File = try fs.create_new(path)
+    match fs.write(file, "AB"):
+        case ok(n):
+            let closed = try fs.close(move file)
+            return ok(n)
+        case err(problem):
+            let closed = try fs.close(move file)
+            return err(problem)
+
+def read_pair(path: str) -> Result[i32, IoError] effects(io, block):
+    let file = try fs.open_read(path)
+    var pair = [0, 0]
+    match fs.read_into(file, edit(pair)):
+        case ok(n):
+            let closed = try fs.close(move file)
+            if n == 2:
+                if pair[0] == 65:
+                    if pair[1] == 66:
+                        return ok(42)
+            return ok(2)
+        case err(problem):
+            let closed = try fs.close(move file)
+            return err(problem)
+
+def run() -> Result[i32, IoError] effects(io, block):
+    let path = "pair.txt"
+    let n = try save(path)
+    if n != 2:
+        return err(IoError)
+    return read_pair(path)
+
+def main() -> i32 effects(io, block):
+    match run():
+        case ok(n):
+            return n
+        case err(_):
+            return 1

@@ -100,3 +100,25 @@ result sp___std_fs_write_new(spy_text path, spy_text text) {
     long n = kernel(WRITE, fd, (long)text.p, text.n, 0);
     return kernel(CLOSE, fd, 0, 0, 0) < 0 ? IO_ERROR : count(n);
 }
+
+/* Encode fd + 1 so descriptor zero is a valid acquisition. The checker
+ * carries the open mode and consumes the owner even when close fails. */
+static result acquire(spy_text path, int create) {
+    long fd = open_path(path, create);
+    return fd < 0 ? 0 : (result)fd + 1;
+}
+
+result sp___std_fs_open_read(spy_text path) { return acquire(path, 0); }
+result sp___std_fs_create_new(spy_text path) { return acquire(path, 1); }
+
+result sp___std_fs_read_into(result handle, spy_mem dst) {
+    return read_into((long)handle - 1, dst);
+}
+
+result sp___std_fs_write(result handle, spy_text src) {
+    return count(kernel(WRITE, (long)handle - 1, (long)src.p, src.n, 0));
+}
+
+result sp___std_fs_close(result handle) {
+    return count(kernel(CLOSE, (long)handle - 1, 0, 0, 0));
+}

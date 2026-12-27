@@ -24,7 +24,17 @@ impl Pos {
 pub type Checked<T> = Result<T, Diagnostic>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resource {
+    Vec,
+    String,
+    HashMap,
+    File,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
+    // Only standard library signatures can carry opaque native words.
+    Handle(Resource),
     Number(crate::numeric::Number),
     Str,
     Data(usize),
@@ -272,7 +282,7 @@ pub enum Statement {
     Return(Expr),
     Branch(Expr, Block, Option<Block>),
     While(Expr, Block),
-    For(String, Expr, Expr, Block),
+    For(String, Expr, Option<Expr>, Block),
     Break,
     Continue,
     Pass,

@@ -441,3 +441,6 @@ mod data;
 
 #[path = "native/standard.rs"]
 mod standard;
+
+#[path = "native/collections.rs"]
+mod collections;

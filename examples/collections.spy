@@ -1,0 +1,31 @@
+import std.vec
+import std.map
+
+def total() -> Result[i32, Error] effects(alloc, free):
+    let heap = system_allocator(8)
+    var scores: Vec[i32] = try vec.new(heap, 1)
+    defer release(move scores)
+    let first = try vec.push(scores, 20)
+    let space = try vec.reserve(scores, 2)
+    let second = try vec.push(scores, 22)
+
+    var counts: HashMap[i32, i32] = try map.new(heap, 4)
+    defer release(move counts)
+    for score in vec.items(scores):
+        let size = try map.put(counts, score, score)
+
+    var sum = 0
+    for key in map.keys(counts):
+        match map.get(counts, key):
+            case some(value):
+                sum = try checked_add(sum, value)
+            case none():
+                return err(Bounds)
+    return ok(sum)
+
+def main() -> i32:
+    match total():
+        case ok(n):
+            return n
+        case err(_):
+            return 1

@@ -3,12 +3,13 @@
 use super::*;
 mod arena;
 mod data;
+mod fallible;
 mod memory;
 mod numbers;
 mod records;
 mod references;
+mod resources;
 mod tagged;
-mod text;
 
 #[derive(Clone, Copy)]
 struct Scalar {
@@ -35,6 +36,7 @@ struct Sequence {
 
 #[derive(Clone, Copy)]
 enum Local {
+    Owner(resources::Owner),
     Record(usize),
     Arena(arena::Pool),
     Ref {
@@ -65,6 +67,7 @@ struct Lower<'a> {
     labels: usize,
     cleanups: Vec<(Expr, Env)>,
     cleaning: bool,
+    iterating: Vec<usize>,
     roots: HashMap<Slot, usize>,
 }
 
@@ -80,6 +83,7 @@ pub(super) fn function(
         inputs: HashMap::new(),
         signatures,
         unit: Unit {
+            handles: HashSet::new(),
             numbers: HashMap::new(),
             origins: sig.origins.iter().map(|i| f.params[*i].0.clone()).collect(),
             data: HashMap::new(),
@@ -105,6 +109,7 @@ pub(super) fn function(
         labels: 0,
         cleanups: Vec::new(),
         cleaning: false,
+        iterating: Vec::new(),
         roots: HashMap::new(),
     };
     let mut env = Env::new();
@@ -172,7 +177,11 @@ impl Lower<'_> {
         self.labels
     }
     fn emit(&mut self, at: Pos, declared: Range, inst: impl FnOnce(Slot) -> Inst) -> Scalar {
-        let slot = if let Type::Number(n) = declared.kind {
+        let slot = if matches!(declared.kind, Type::Handle(_)) {
+            let d = self.reserve(2);
+            self.unit.handles.insert(d);
+            d
+        } else if let Type::Number(n) = declared.kind {
             let d = self.reserve(2);
             self.unit.numbers.insert(d, n);
             d
@@ -238,8 +247,17 @@ impl Lower<'_> {
             ExprKind::Call(name, _) if name == crate::library::SLICE => {
                 Err(at.error("use match or try with text.slice"))
             }
-            ExprKind::Try(inner) if let Some(args) = text::slice_call(inner) => {
-                self.try_slice(at, args, env)
+            ExprKind::Call(..) if self.fallible(e).is_some() => {
+                Err(at.error("bind a new owner with try or match"))
+            }
+            ExprKind::Try(inner) if let Some(call) = self.fallible(inner) => {
+                if call.kind != Type::Str {
+                    return Err(at.error("bind a new owner before using it"));
+                }
+                let Local::Scalar(v) = self.try_native(at, call, env)? else {
+                    unreachable!()
+                };
+                Ok(v)
             }
             ExprKind::Try(inner) => self.propagate(at, inner, env),
             ExprKind::Call(name, args)
@@ -289,6 +307,12 @@ impl Lower<'_> {
                 let [arg] = args.as_slice() else {
                     return Err(at.error("len expects one argument"));
                 };
+                if let ExprKind::Name(n) = &arg.kind
+                    && let Some(Local::Owner(o)) = env.get(n)
+                    && o.kind != Resource::File
+                {
+                    return Ok(self.call(at, &o.method("len"), args, env)?.0);
+                }
                 if !matches!(&arg.kind,ExprKind::Name(n) if matches!(env.get(n),Some(Local::Sequence(_))))
                 {
                     let value = self.expr(arg, env)?;
@@ -424,6 +448,9 @@ impl Lower<'_> {
             }
             return self.create_arena(at, name, args, env);
         }
+        if let Some(o) = self.owner_binding(e, env, mutable, ty)? {
+            return Ok(o);
+        }
         if let Some(r) = self.reference(e, env, mutable, ty)? {
             return Ok(r);
         }
@@ -519,27 +546,33 @@ impl Lower<'_> {
         mut env: Env,
         name: &str,
         lo: &Expr,
-        hi: &Expr,
+        hi: Option<&Expr>,
         body: &Block,
         at: Pos,
     ) -> Checked<()> {
         fresh(&env, name, at)?;
         let int = Range::full(Type::I32);
-        let start = self.integer(lo, &env)?;
-        let index = self.emit(lo.at, int, |d| Inst::Copy(d, start));
-        // Keep an immutable length in the comparison so the true edge
-        // also narrows the slice's length. Only mutable bounds need a copy.
-        let end = self.expr(hi, &env)?;
-        if end.declared.kind != Type::I32 {
-            return Err(hi.at.error("expected i32 index or range bound"));
-        }
-        let limit = if end.mutable {
-            self.emit(hi.at, int, |d| Inst::Copy(d, end.slot))
+        let (index, limit, iterator) = if let Some(hi) = hi {
+            let start = self.integer(lo, &env)?;
+            let index = self.emit(lo.at, int, |d| Inst::Copy(d, start));
+            // Keep an immutable length in the comparison so the true edge
+            // also narrows the slice's length. Only mutable bounds need a copy.
+            let end = self.expr(hi, &env)?;
+            if end.declared.kind != Type::I32 {
+                return Err(hi.at.error("expected i32 index or range bound"));
+            }
+            let limit = if end.mutable {
+                self.emit(hi.at, int, |d| Inst::Copy(d, end.slot))
+            } else {
+                end
+            };
+            (index, limit, None)
         } else {
-            end
+            let (owner, limit, fetch) = self.iterator(lo, &env)?;
+            (self.constant(at, Type::I32, 0), limit, Some((owner, fetch)))
         };
         self.unit.loop_bounds.insert(index.slot, limit.slot);
-        env.insert(name.into(), Local::Scalar(index));
+
         let head = self.label();
         let next = self.label();
         let done = self.label();
@@ -548,6 +581,13 @@ impl Lower<'_> {
             Inst::Binary(d, Op::Lt, index.slot, limit.slot)
         });
         self.push(at, Inst::Jz(test.slot, done));
+        let item = if let Some((owner, fetch)) = iterator {
+            self.iterating.push(owner.id);
+            self.next_item(at, owner, fetch, index.slot, next)
+        } else {
+            index
+        };
+        env.insert(name.into(), Local::Scalar(item));
         self.block(
             body,
             env,
@@ -557,6 +597,9 @@ impl Lower<'_> {
                 mark: self.cleanups.len(),
             }),
         )?;
+        if iterator.is_some() {
+            self.iterating.pop();
+        }
         self.push(at, Inst::Label(next));
         let one = self.constant(at, Type::I32, 1);
         let inc = self.emit(at, int, |d| Inst::Binary(d, Op::Add, index.slot, one.slot));
@@ -595,8 +638,8 @@ impl Lower<'_> {
                 Assign(name, index, rhs) => self.assign(&env, name, index.as_ref(), rhs, at)?,
                 Pass => {}
                 Invoke(call, defer) => self.invoke(call, &env, *defer)?,
-                Match(subject, cases) if let Some(args) = text::slice_call(subject) => {
-                    falls = self.match_slice(subject.at, args, cases, &env, outer)?;
+                Match(subject, cases) if let Some(call) = self.fallible(subject) => {
+                    falls = self.match_native(subject.at, call, cases, &env, outer)?;
                 }
                 Match(subject, cases) if memory::allocation(subject).is_some() => {
                     falls = self.match_allocation(subject, cases, &env, outer)?;
@@ -657,7 +700,9 @@ impl Lower<'_> {
                     }
                     self.push(at, Inst::Label(done));
                 }
-                For(name, lo, hi, body) => self.range_loop(env.clone(), name, lo, hi, body, at)?,
+                For(name, lo, hi, body) => {
+                    self.range_loop(env.clone(), name, lo, hi.as_ref(), body, at)?
+                }
             }
         }
         if falls {

@@ -1,5 +1,12 @@
 # 📝 Changelog
 
+## Rust milestone 8 · Collections, iterators and file handles
+
+- Added [`Vec[i32]`, `String` and `HashMap[i32, i32]`](doc/user/collections.md) with explicit allocator limits, fallible growth, bounded mutations and shared iteration. `Vec`, `String`, `HashMap` and `File` are now reserved binding names.
+- Extended last-use checking to vector views. Mutation and movement of an active iterator source are rejected. Loop widening preserves the guarded counter threshold through nested loops.
+- Added mode-checked persistent Linux files, dynamic text writes, mandatory checked close and allocation paths for standard calls in `spy explain`. Explicit `err` accepts standard categories in an `Error` context.
+- Added [implementation notes](doc/developer/collections.md), [native regression tests](tests/native/collections.rs) and an [allocator failure and map harness](tests/runtime/collections.c).
+
 ## Rust milestone 7 · Text, numeric types and standard modules
 
 - Added static UTF-8 `str`, checked slicing, byte lookup and equality. The Rust compiler now reserves `str`, the additional primitive names and `IoError`.

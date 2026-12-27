@@ -87,7 +87,7 @@ echo "$status"  # 42
 cat "$demo/message.txt"
 ```
 
-Paths are interpreted by Linux relative to the running process unless absolute. Filesystem access uses the program’s permissions. Paths must contain 1 to 4,095 bytes with no embedded NUL. New files request mode `0600` subject to the process umask. A second run in the same directory returns 1 and leaves the file intact. A failed or partial write can leave a newly created file behind. A read call opens a fresh descriptor each time. Persistent handles, seeking, append and automatic retries are future work.
+Paths are interpreted by Linux relative to the running process unless absolute. Filesystem access uses the program’s permissions. Paths must contain 1 to 4,095 bytes with no embedded NUL. New files request mode `0600` subject to the process umask. A second run in the same directory returns 1 and leaves the file intact. A failed or partial write can leave a newly created file behind. `fs.read` opens a fresh descriptor each time. Use [persistent handles](collections.md) for sequential access and dynamic string writes. Seeking, append mode and automatic retries are future work.
 
 `check` and `explain` never run the application. `--deny-alloc` still allows these calls. They use bounded stack storage and operating system resources. Use `effects()` to exclude both I/O and allocation. Deferred cleanup may not call potentially blocking functions.
 

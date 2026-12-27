@@ -29,6 +29,7 @@ impl Lower<'_> {
         }
         let root = parent.map_or(id, |p| self.unit.places[p].root);
         self.unit.places.push(Place {
+            resource: None,
             arena: None,
             root,
             parent,
@@ -325,7 +326,13 @@ impl Lower<'_> {
         let mut origins = Vec::new();
         for (index, (arg, (param, expected))) in args.iter().zip(&sig.params).enumerate() {
             let ty = expected.kind;
-            let v = if ty.memory() {
+            let v = if let Type::Handle(kind) = ty {
+                let owner = self.owner_argument(name, arg, env, kind)?;
+                if sig.result.kind.memory() {
+                    origins.push(owner.id);
+                }
+                owner.value
+            } else if ty.memory() {
                 let s = match (&arg.kind, ty) {
                     (ExprKind::Move(n), Type::Buffer) => sequence(env, n, false, arg.at)?,
                     (ExprKind::Name(n), Type::View(_, write)) => {
@@ -451,6 +458,11 @@ impl Lower<'_> {
             for a in args {
                 match &a.kind {
                     ExprKind::Move(n) => {
+                        if let Some(Local::Owner(owner)) = env.get(n) {
+                            self.check_iteration(owner.id, a.at)?;
+                            self.push(a.at, Inst::Life(Event::Lock(owner.id)));
+                            continue;
+                        }
                         let s = match env.get(n) {
                             Some(Local::Arena(pool)) if name == "release" => pool.owner,
                             _ => sequence(env, n, false, a.at)?,
@@ -483,6 +495,13 @@ impl Lower<'_> {
             else {
                 return Err(e.at.error("release requires move owner"));
             };
+            if let Some(Local::Owner(owner)) = env.get(n) {
+                if owner.kind == Resource::File {
+                    return Err(e.at.error("use fs.close(move file) and handle its Result"));
+                }
+                self.call(e.at, &owner.method("release"), args, env)?;
+                return Ok(());
+            }
             let s = match env.get(n) {
                 Some(Local::Arena(pool)) => pool.owner,
                 _ => sequence(env, n, false, e.at)?,

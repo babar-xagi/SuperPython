@@ -115,7 +115,8 @@ pub fn build(units: &[Unit], root: &Path, backend: &str, target: &str) -> io::Re
     };
     let text = needs("text");
     let io = needs("io") || needs("fs");
-    let compiler = if backend == "opt" || text || io {
+    let collections = needs("vec") || needs("map") || needs("string");
+    let compiler = if backend == "opt" || text || io || collections {
         let mut flags = if arm { cross.to_vec() } else { Vec::new() };
         flags.extend([
             "-std=c11",
@@ -143,14 +144,16 @@ pub fn build(units: &[Unit], root: &Path, backend: &str, target: &str) -> io::Re
     };
     add("_start", &assembler, "s", start)?;
     // Keep allocation support out of programs that never need it.
-    if units.iter().any(|u| {
-        u.code.iter().any(|i| {
-            matches!(
-                i,
-                crate::check::Inst::Allocate(..) | crate::check::Inst::Release(_)
-            )
+    if collections
+        || units.iter().any(|u| {
+            u.code.iter().any(|i| {
+                matches!(
+                    i,
+                    crate::check::Inst::Allocate(..) | crate::check::Inst::Release(_)
+                )
+            })
         })
-    }) {
+    {
         let source = if arm {
             include_str!("runtime/aarch64.s")
         } else {
@@ -161,6 +164,21 @@ pub fn build(units: &[Unit], root: &Path, backend: &str, target: &str) -> io::Re
     // Direct output remains assembly. Only programs that call the trusted
     // library require a C toolchain to compile its freestanding helpers.
     if let Some(cc) = &compiler {
+        if collections {
+            add(
+                "_collections",
+                cc,
+                "c",
+                if io {
+                    concat!(
+                        "#define SPY_STRING_IO\n",
+                        include_str!("runtime/collections.c")
+                    )
+                } else {
+                    include_str!("runtime/collections.c")
+                },
+            )?;
+        }
         if text {
             add("_text", cc, "c", include_str!("runtime/text.c"))?;
         }

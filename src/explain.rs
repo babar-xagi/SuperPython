@@ -103,7 +103,15 @@ pub fn report(
                 Release(_) => ("runtime", "Release system backing storage".into()),
                 Life(Event::Open(id)) if u.places[*id].owner => (
                     "static",
-                    format!("Owner {id} must transfer or release on every exit"),
+                    match u.places[*id].resource {
+                        Some(crate::syntax::Resource::File) => {
+                            format!("File owner {id} must close on every exit")
+                        }
+                        Some(kind) => {
+                            format!("{kind:?} owner {id} must transfer or release on every exit")
+                        }
+                        None => format!("Owner {id} must transfer or release on every exit"),
+                    },
                 ),
                 Life(Event::Open(id)) if u.places[*id].parent.is_some() => (
                     "static",
@@ -134,6 +142,7 @@ pub fn report(
                     "static",
                     format!("{} UTF-8 bytes in read-only storage", s.len()),
                 ),
+                HandleValid(..) => ("runtime", "Acquire a linear owner only on success".into()),
                 TextValid(..) => (
                     "runtime",
                     "Invalid byte range or UTF-8 boundary returns Bounds".into(),
@@ -169,14 +178,27 @@ pub fn report(
                     callee = Some(
                         json!({"name":f.qualified(),"effects":effects,"source":"standard library"}),
                     );
-                    let detail = if effects.is_empty() {
+                    let mut detail = if effects.is_empty() {
                         format!("Call {} without allocation", f.qualified())
                     } else {
                         format!(
-                            "Call {} with effects(block, io), returns byte count or IoError",
-                            f.qualified()
+                            "Call {} with effects({})",
+                            f.qualified(),
+                            effects.into_iter().collect::<Vec<_>>().join(", ")
                         )
                     };
+                    use crate::syntax::{Resource, Type};
+                    match f.result {
+                        Type::Result(_, err) => {
+                            detail.push_str(&format!(", failure returns {err:?}"))
+                        }
+                        Type::Handle(Resource::File) => {
+                            detail.push_str(", open may return IoError")
+                        }
+                        Type::Handle(_) => detail.push_str(", creation may return AllocError"),
+                        Type::Option(_) => detail.push_str(", missing item returns none"),
+                        _ => {}
+                    }
                     ("runtime", detail)
                 }
                 Call(_, name, ..) => {

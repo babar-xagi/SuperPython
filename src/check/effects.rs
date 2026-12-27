@@ -22,6 +22,9 @@ pub fn index(units: &[Unit]) -> HashMap<&str, &Unit> {
 }
 
 pub fn allocation_path(units: &HashMap<&str, &Unit>, start: &str) -> Vec<String> {
+    if let Some(f) = crate::library::lookup(start) {
+        return vec![f.qualified()];
+    }
     let mut path = vec![start.to_owned()];
     // The call graph has passed cycle checking. Stop at a conservative
     // declaration if there is no actual allocation behind that bound.
@@ -35,6 +38,15 @@ pub fn allocation_path(units: &HashMap<&str, &Unit>, start: &str) -> Vec<String>
                 }
                 .into(),
             );
+            break;
+        }
+        if let Some(f) = u.code.iter().find_map(|i| match i {
+            Call(_, name, ..) => {
+                crate::library::lookup(name).filter(|f| f.effects().contains("alloc"))
+            }
+            _ => None,
+        }) {
+            path.push(f.qualified());
             break;
         }
         let next = u.code.iter().find_map(|i| {

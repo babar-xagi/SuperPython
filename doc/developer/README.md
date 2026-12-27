@@ -2,7 +2,7 @@
 
 Start with the [Rust compiler walkthrough](rust-compiler.md) for the native `spy` CLI. This page documents the Python reference and the shared P0 instruction format. The [specification](../specification.md) also describes later milestones. Keep future features out of the runnable user examples until their tests pass.
 
-See [standard library internals](standard-library.md) for additional scalars, static text and Linux helpers.
+See [collection and file internals](collections.md) for owner checks, iteration and allocator rollback. See [standard library internals](standard-library.md) for additional scalars, static text and Linux helpers.
 
 See [data and modules](data-and-modules.md) for resolution, specialization, layout and multi-origin returns.
 

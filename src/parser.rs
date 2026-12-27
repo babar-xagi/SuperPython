@@ -146,6 +146,10 @@ impl<'s> Parser<'s> {
                 | "Buffer"
                 | "Allocator"
                 | "Arena"
+                | "Vec"
+                | "HashMap"
+                | "String"
+                | "File"
                 | "unit"
                 | "Result"
                 | "Option"
@@ -370,6 +374,27 @@ impl<'s> Parser<'s> {
     }
 
     fn annotation(&mut self) -> Checked<Annotation> {
+        // Owners stay local until interprocedural transfer contracts exist.
+        let kind = match self.current().text {
+            "Vec" => Some(Resource::Vec),
+            "String" => Some(Resource::String),
+            "HashMap" => Some(Resource::HashMap),
+            "File" => Some(Resource::File),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            self.index += 1;
+            if matches!(kind, Resource::Vec | Resource::HashMap) {
+                self.expect("[")?;
+                self.expect("i32")?;
+                if kind == Resource::HashMap {
+                    self.expect(",")?;
+                    self.expect("i32")?;
+                }
+                self.expect("]")?;
+            }
+            return Ok(Annotation::Scalar(Type::Handle(kind)));
+        }
         if self.take("Arena") {
             return Ok(Annotation::Arena);
         }
@@ -488,8 +513,11 @@ impl<'s> Parser<'s> {
                 let name = self.local_name()?;
                 self.expect("in")?;
                 let low = self.expr(1, 0)?;
-                self.expect("..")?;
-                let high = self.expr(1, 0)?;
+                let high = if self.take("..") {
+                    Some(self.expr(1, 0)?)
+                } else {
+                    None
+                };
                 Statement::For(name, low, high, self.body(depth)?)
             } else {
                 let simple = self.simple()?;

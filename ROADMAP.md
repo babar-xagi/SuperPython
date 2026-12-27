@@ -13,7 +13,8 @@ The [Edition 1 specification](doc/specification.md) defines the target language.
 | ✅ Rust · Regions and effects | [Local arenas, custom placement, effect bounds and explanation reports](doc/user/regions-and-effects.md) | Reject stale generations, invalid placement and hidden allocations. Trace transitive calls and cleanup |
 | ✅ Rust · Data and modules | [Structs, enums, finite generics, imports and extended ownership](doc/user/data-and-modules.md) | Test native layouts and dependency edits. Reject incomplete matches, private imports, moved fields and invalid origins |
 | ✅ Rust · Standard library foundation | [Static UTF-8 text, scalar widths, nested data, Linux I/O and diagnostics](doc/user/standard-library.md) | Test both backends, invalid UTF-8 boundaries, numeric limits, I/O effects and short transfers |
-| Extended data and allocation | Dynamic text, persistent handles, broader generic domains and allocator protocols | Preserve ownership across aggregate calls and reject mismatched release capabilities |
+| ✅ Rust · Collections and file handles | [Integer vectors and maps, growable UTF-8, shared iteration and file ownership](doc/user/collections.md) | Reject stale views and leaked handles, verify allocation rollback, collisions, growth and both native backends |
+| Extended data and allocation | Generic containers, cross-function owner transfer and allocator protocols | Preserve ownership across aggregate calls and reject mismatched release capabilities |
 | Incremental analysis | Track dependencies across modules and toolchain changes | Match clean rebuilds after body, interface, contract and target edits |
 | Specialized profiles | Add system interfaces, scoped tasks, CUDA and optional proof replay separately | Pass each profile's acceptance tests, including device tests on real hardware |
 | Self-hosting | Build the compiler in SPython | Compare staged builds and run the same conformance suite on each stage |

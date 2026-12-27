@@ -1,6 +1,6 @@
 //! Trusted, compiler-supplied signatures. A reserved symbol is reachable
 //! only through a checked import. Native functions are leaves in the DAG.
-use crate::syntax::{Atom, Effects, Type};
+use crate::syntax::{Atom, Effects, Resource, Type};
 
 pub struct Function {
     pub module: &'static str,
@@ -16,10 +16,12 @@ impl Function {
         format!("std.{}.{}", self.module, self.name)
     }
     pub fn effects(&self) -> Effects {
-        if self.module == "text" {
-            Effects::new()
-        } else {
-            Effects::from(["block".into(), "io".into()])
+        match (self.module, self.name) {
+            ("fs" | "io", _) => Effects::from(["block".into(), "io".into()]),
+            (_, "new") => Effects::from(["alloc".into()]),
+            (_, "reserve") => Effects::from(["alloc".into(), "free".into()]),
+            (_, "release") => Effects::from(["free".into()]),
+            _ => Effects::new(),
         }
     }
 }
@@ -28,66 +30,83 @@ const IO_RESULT: Type = Type::Result(Atom::I32, Atom::IoError);
 const DEST: Type = Type::View(Atom::I32, true);
 const SOURCE: Type = Type::View(Atom::I32, false);
 use Type::{I32, Str};
+const VEC: Type = Type::Handle(Resource::Vec);
+const STRING: Type = Type::Handle(Resource::String);
+const MAP: Type = Type::Handle(Resource::HashMap);
+const FILE: Type = Type::Handle(Resource::File);
+const BOUNDED: Type = Type::Result(Atom::I32, Atom::Bounds);
+const GROW: Type = Type::Result(Atom::I32, Atom::AllocError);
+const ITEM: Type = Type::Option(Atom::I32);
+
+// Iterator adapters expand into checked loops and have no external ABI.
+pub const ITERATORS: &[(&str, &str, &str)] = &[
+    ("vec", "items", "__iter_items"),
+    ("map", "keys", "__iter_keys"),
+    ("string", "bytes", "__iter_bytes"),
+];
+
+const fn native(
+    module: &'static str,
+    name: &'static str,
+    params: &'static [Type],
+    result: Type,
+) -> Function {
+    Function {
+        module,
+        name,
+        params,
+        result,
+    }
+}
 pub const FUNCTIONS: &[Function] = &[
-    Function {
-        module: "text",
-        name: "equal",
-        params: &[Str, Str],
-        result: Type::Bool,
-    },
-    Function {
-        module: "text",
-        name: "byte_at",
-        params: &[Str, I32],
-        result: Type::Option(Atom::I32),
-    },
+    native("vec", "new", &[Type::Allocator, I32], VEC),
+    native("vec", "len", &[VEC], I32),
+    native("vec", "capacity", &[VEC], I32),
+    native("vec", "reserve", &[VEC, I32], GROW),
+    native("vec", "push", &[VEC, I32], BOUNDED),
+    native("vec", "get", &[VEC, I32], ITEM),
+    native("vec", "set", &[VEC, I32, I32], BOUNDED),
+    native("vec", "pop", &[VEC], ITEM),
+    native("vec", "view", &[VEC], SOURCE),
+    native("vec", "release", &[VEC], Type::Unit),
+    native("string", "new", &[Type::Allocator, I32], STRING),
+    native("string", "len", &[STRING], I32),
+    native("string", "capacity", &[STRING], I32),
+    native("string", "reserve", &[STRING, I32], GROW),
+    native("string", "append", &[STRING, Str], BOUNDED),
+    native("string", "byte_at", &[STRING, I32], ITEM),
+    native("string", "equal", &[STRING, Str], Type::Bool),
+    native("string", "release", &[STRING], Type::Unit),
+    native("map", "new", &[Type::Allocator, I32], MAP),
+    native("map", "len", &[MAP], I32),
+    native("map", "capacity", &[MAP], I32),
+    native("map", "reserve", &[MAP, I32], GROW),
+    native("map", "put", &[MAP, I32, I32], BOUNDED),
+    native("map", "get", &[MAP, I32], ITEM),
+    native("map", "remove", &[MAP, I32], ITEM),
+    native("map", "key_at", &[MAP, I32], ITEM),
+    native("map", "release", &[MAP], Type::Unit),
+    native("io", "write_string", &[STRING], IO_RESULT),
+    native("fs", "write_string", &[FILE, STRING], IO_RESULT),
+    native("fs", "open_read", &[Str], FILE),
+    native("fs", "create_new", &[Str], FILE),
+    native("fs", "read_into", &[FILE, DEST], IO_RESULT),
+    native("fs", "write", &[FILE, Str], IO_RESULT),
+    native("fs", "close", &[FILE], IO_RESULT),
+    native("text", "equal", &[Str, Str], Type::Bool),
+    native("text", "byte_at", &[Str, I32], ITEM),
     // Only match and try may consume the private fallible descriptor.
-    Function {
-        module: "text",
-        name: "slice",
-        params: &[Str, I32, I32],
-        result: Str,
-    },
-    Function {
-        module: "io",
-        name: "write",
-        params: &[Str],
-        result: IO_RESULT,
-    },
-    Function {
-        module: "io",
-        name: "write_i32",
-        params: &[I32],
-        result: IO_RESULT,
-    },
-    Function {
-        module: "io",
-        name: "write_bytes",
-        params: &[SOURCE, I32],
-        result: IO_RESULT,
-    },
-    Function {
-        module: "io",
-        name: "read",
-        params: &[DEST],
-        result: IO_RESULT,
-    },
-    Function {
-        module: "fs",
-        name: "read",
-        params: &[Str, DEST],
-        result: IO_RESULT,
-    },
-    Function {
-        module: "fs",
-        name: "write_new",
-        params: &[Str, Str],
-        result: IO_RESULT,
-    },
+    native("text", "slice", &[Str, I32, I32], Str),
+    native("io", "write", &[Str], IO_RESULT),
+    native("io", "write_i32", &[I32], IO_RESULT),
+    native("io", "write_bytes", &[SOURCE, I32], IO_RESULT),
+    native("io", "read", &[DEST], IO_RESULT),
+    native("fs", "read", &[Str, DEST], IO_RESULT),
+    native("fs", "write_new", &[Str, Str], IO_RESULT),
 ];
 pub fn lookup(symbol: &str) -> Option<&'static Function> {
-    if !symbol.starts_with("__std_") {
-        return None;
-    }
-    FUNCTIONS.iter().find(|f| f.symbol() == symbol)
+    let (module, name) = symbol.strip_prefix("__std_")?.split_once('_')?;
+    FUNCTIONS
+        .iter()
+        .find(|f| f.module == module && f.name == name)
 }

@@ -9,7 +9,7 @@ The Rust compiler supports [arrays, slices, mutation and loops](arrays-and-loops
 | Build the Rust compiler | Current stable Rust and Cargo, plus a native linker |
 | Run the alternative Python compiler | Python 3.10 or later and its standard library |
 | Build and run a native program | Linux x86-64, GNU assembler and linker |
-| Use `std.text`, `std.io` or `std.fs` on x86-64 | GCC and GNU binutils, including direct builds |
+| Use standard library modules on x86-64 | GCC and GNU binutils, including direct builds |
 | Optimize a native program | GCC plus GNU binutils |
 | Build an AArch64 Linux executable | Zig with `zig cc` on PATH. Tested with Zig 0.17.1 |
 
@@ -53,6 +53,7 @@ You can substitute `python3 spc.py` for `./target/release/spy` to try the Python
 - Integer arithmetic supports `+`, `-` and `*`. Comparisons support `<`, `<=`, `>`, `>=`, `==` and `!=`. Both arms of a final `if/else` must return.
 - Choose `checked_add`, `checked_sub`, `checked_mul`, `checked_div` or `checked_rem` for fallible arithmetic. Use `get` to read an uncertain index. [Learn how to handle both outcomes](typed-errors.md).
 - Initial `requires` and `ensures` clauses compare a parameter or `result` to an integer literal. Each clause narrows the permitted interval. Use ordering comparisons or equality. A hole such as `x != 0` cannot be a range contract.
+- Use [collections and file handles](collections.md) for explicit growth, borrowed iteration and checked close.
 - See [text, numbers and I/O](standard-library.md) for UTF-8, scalar widths, nested structs and standard modules.
 - See [data and modules](data-and-modules.md) for structs, enums, generics, imports, buffer fields and `borrows`.
 - See [regions and effects](regions-and-effects.md) for arenas, custom placement, `effects()` and `spy explain`.

@@ -1,0 +1,27 @@
+import std.io
+import std.string
+
+def greet() -> Result[i32, Error] effects(alloc, free, block, io):
+    let heap = system_allocator()
+    var message: String = try string.new(heap, 4)
+    defer release(move message)
+    let prefix = try string.append(message, "🐍")
+    let room = try string.reserve(message, 16)
+    let size = try string.append(message, " SPython\n")
+    var lines = 0
+    for byte in string.bytes(message):
+        if byte == 10:
+            lines = try checked_add(lines, 1)
+    let written = try io.write_string(message)
+    if written != size:
+        return err(IoError)
+    return ok(lines)
+
+def main() -> i32:
+    match greet():
+        case ok(lines):
+            if lines == 1:
+                return 42
+            return 2
+        case err(_):
+            return 1

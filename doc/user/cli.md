@@ -40,7 +40,7 @@ The source directory defaults to the entry file’s parent. Imports resolve belo
 
 ## 🧵 Standard modules and diagnostics
 
-Use [`std.text`, `std.io` and `std.fs`](standard-library.md) through ordinary imports. Both x86-64 backends need GCC when compiling runtime helpers. The AArch64 optimized build uses Zig CC. Human diagnostics include a source excerpt when available. `--json --context` adds a `context` object with `source_line`, `caret_column` and `byte_offset` without changing the default JSON format.
+Use [`std.text`, `std.io` and `std.fs`](standard-library.md) and [`std.vec`, `std.map` and `std.string`](collections.md) through ordinary imports. Both x86-64 backends need GCC when compiling runtime helpers. The AArch64 optimized build uses Zig CC. Human diagnostics include a source excerpt when available. `--json --context` adds a `context` object with `source_line`, `caret_column` and `byte_offset` without changing the default JSON format.
 
 ## Build options
 

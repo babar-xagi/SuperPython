@@ -40,7 +40,8 @@ SPython is a statically typed general-purpose language for native applications, 
 |---|---|---|
 | **P0 · Preview** | Single file, signed 32-bit arithmetic, booleans, typed locals, calls, terminal branches, literal range contracts | Implemented subset. See [frontend.py](../compiler/frontend.py) and [tests](../tests/test_compiler.py) |
 | **Rust preview beyond P0** | Mutable locals, branches, range and while loops, fixed arrays and local slices | [Native tests](../tests/native.rs). Uses `i32` indices and proof-required slicing pending `usize` and fallible borrowed slices |
-| **Rust typed errors** | Scalar `Result` and `Option`, `match`, `try`, checked arithmetic and `get` | [Backend and rejection tests](../tests/native/tagged.rs). Standard categories currently include `Overflow`, `Arithmetic`, `Bounds` and `AllocError` |
+| **Rust typed errors** | Scalar `Result` and `Option`, `match`, `try`, checked arithmetic and `get` | [Backend and rejection tests](../tests/native/tagged.rs). Standard categories currently include `Overflow`, `Arithmetic`, `Bounds`, `AllocError` and `IoError` |
+| **Rust collections preview** | Local integer vectors and maps, dynamic strings, borrowed iteration, persistent files and checked growth | [Current API](user/collections.md) and [tests](../tests/native/collections.rs) |
 | **Rust standard library preview** | Scalar widths, UTF-8 literals, nested records and Linux transfers | [Supported operations](user/standard-library.md) and [tests](../tests/native/standard.rs) |
 | **Rust data and modules preview** | Local imports, structs, enums, scalar generic specialization, buffer fields and explicit return origins | [Working syntax](user/data-and-modules.md) and [tests](../tests/native/data.rs) |
 | **Rust regions and effects preview** | Local generations, checked custom placement, effect contracts, hidden allocation detection and `spy explain` | [Working syntax](user/regions-and-effects.md) and [tests](../tests/native/regions.rs) |
@@ -285,7 +286,7 @@ Postfix binds most tightly, then unary, multiplication, addition, comparison, `a
 
 ## 05 Modules
 
-> **Rust preview.** The [module loader](developer/data-and-modules.md) supports local source imports, aliases, visibility and `--source-dir`. The compiler provides `std.text`, `std.io` and `std.fs`. Constants and library builds are future work.
+> **Rust preview.** The [module loader](developer/data-and-modules.md) supports local source imports, aliases, visibility and `--source-dir`. The compiler provides `std.text`, `std.io`, `std.fs`, `std.vec`, `std.string` and `std.map`. Constants and library builds are future work.
 
 One file defines one module. The build command takes a root file and an optional source directory. By default the source directory is the root file's parent. `import math.vector as vec` resolves to `math/vector.spy` below that directory. Paths are case-sensitive. Reject ambiguous names, filesystem aliases for the same module, paths escaping the source root and cyclic imports. A compiler must diagnose a cycle with the import chain. There is no executable module initialization.
 
@@ -491,6 +492,8 @@ Reading `old[0]` into a separate integer before the store and returning that int
 
 `buffer_zeroed(a, n)` is permitted only for element types with a valid all-zero representation. The allocator checks count times stride, alignment and capacity before returning success. Allocation failure and size overflow are recoverable errors. An empty buffer requires no backing bytes and still carries one ownership obligation. `release(move b)` consumes the owner exactly once, using its recorded allocation provenance.
 
+> **Rust preview.** [Local collection owners](user/collections.md) provide `Vec[i32]`, `HashMap[i32, i32]` and `String`. Their bounded updates are `push`, `put` and `append`. Only `new` and `reserve` can allocate. Iteration binds copied values while the source stays shared.
+
 Growable containers must expose potentially allocating growth separately from bounded operations such as `push_within_capacity`. Reallocation requires exclusive control and invalidates earlier storage facts. No ordinary collection literal, view, formatting operation, closure conversion or failed borrow check may secretly acquire heap storage. The compiler may eliminate an explicit allocation only when allocation failure, observable allocator behavior, identity and cleanup semantics are preserved.
 
 A no-allocation function may still use registers and stack space. Stack overflow, hardware faults and external termination do not provide a cleanup guarantee. A freestanding target must document stack limits and its failure policy.
@@ -674,7 +677,7 @@ The initial C ABI supports fixed-width integers, pointer-width integers, support
 
 ### Minimum standard library surface
 
-> **Rust preview.** [Current modules](user/standard-library.md) provide immutable static text, checked byte slicing and one-shot Linux I/O. Dynamic UTF-8 validation, formatting into arbitrary views and persistent handles below remain Edition 1 targets.
+> **Rust preview.** [Current modules](user/standard-library.md) provide immutable static text, checked byte slicing and one-shot Linux I/O. [Persistent files and owned UTF-8](user/collections.md) add explicit close and checked growth. Validation of arbitrary input bytes and formatting into arbitrary views remain Edition 1 targets.
 
 | Area | Required operations and failure contract |
 |---|---|
